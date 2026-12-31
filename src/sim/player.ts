@@ -33,6 +33,8 @@ const FLY = 24;
 const BOOST = 60;
 const SUPER_FLY = 100;
 const SUPER_BOOST = 240;
+/** Teto de velocidade: acima disso o mundo não carrega a tempo. */
+const TOP_SPEED = 420;
 /** A partir daqui o voo rompe a barreira do som. */
 const SOUND = 90;
 const GRAVITY = 28;
@@ -335,7 +337,7 @@ export class Player {
     if (this.mode === PlayerMode.Flying) {
       const boosting = input.sprint && this.energy > 1 && (wl > 0 || input.up || input.down);
       if (boosting) this.energy = Math.max(0, this.energy - 7 * dt);
-      const speed = (this.turbo ? (boosting ? SUPER_BOOST : SUPER_FLY) : boosting ? BOOST : FLY) * this.form.fly;
+      const speed = Math.min(TOP_SPEED, (this.turbo ? (boosting ? SUPER_BOOST : SUPER_FLY) : boosting ? BOOST : FLY) * this.form.fly * input.boost);
       // Longe do chão a subida acelera, para alcançar o espaço em poucos segundos.
       const climb = 1 + clamp((this.pos.y - 40) / 80, 0, 2.5);
       // Para frente, voa para onde a câmera olha.
@@ -348,7 +350,7 @@ export class Player {
       const tl = Math.max(1, length(target));
       const k = 1 - Math.exp(-4 * dt);
       this.vel.x = lerp(this.vel.x, (target.x / tl) * speed, k);
-      this.vel.y = lerp(this.vel.y, (target.y / tl) * speed * climb, k);
+      this.vel.y = lerp(this.vel.y, (target.y / tl) * Math.min(TOP_SPEED, speed * climb), k);
       this.vel.z = lerp(this.vel.z, (target.z / tl) * speed, k);
       if (flat > 0.01 && (wl > 0 || length(this.vel) > 6)) this.yaw = lerpAngle(this.yaw, camYaw, 0.2);
     } else if (this.mode === PlayerMode.Slam) {
@@ -358,7 +360,9 @@ export class Player {
       else if (before > 0) this.vel = { x: fwd.x * 4, y: -58 - Math.min(110, this.pos.y * 0.6), z: fwd.z * 4 };
     } else {
       const grounded = this.mode === PlayerMode.Ground;
-      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) : (input.sprint ? RUN : WALK) * this.form.speed;
+      // Andando devagar a marcha não muda nada: só a corrida e a supervelocidade.
+      const gear = Math.min(input.boost, 2.5);
+      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) * gear : (input.sprint ? RUN * gear : WALK) * this.form.speed;
       if (this.turbo && wl > 0.1) this.energy = Math.max(0, this.energy - (input.sprint ? 14 : 11) * dt);
       const k = 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);

@@ -209,6 +209,10 @@ export class Hud {
     }
   }
 
+  updateSpeed(boost: number) {
+    $('gear').textContent = `Velocidade ×${boost}`;
+  }
+
   /** A tabela de avatares, montada uma vez. */
   buildAvatars() {
     const grid = $('avatar-grid');

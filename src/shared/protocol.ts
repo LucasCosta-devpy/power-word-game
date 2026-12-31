@@ -13,6 +13,8 @@ export interface InputState {
   beamHeld: boolean;
   speedPressed: boolean;
   breathPressed: boolean;
+  /** Multiplicador de velocidade escolhido pelo jogador. */
+  boost: number;
   jumpPressed: boolean;
   flyPressed: boolean;
   attackPressed: boolean;
@@ -26,7 +28,7 @@ export interface InputState {
 export const EDGE_KEYS = ['jumpPressed', 'flyPressed', 'attackPressed', 'attackReleased', 'grabPressed', 'slamPressed', 'speedPressed', 'breathPressed'] as const;
 
 export const emptyInput = (): InputState => ({
-  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false, beamHeld: false, speedPressed: false, breathPressed: false,
+  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false, beamHeld: false, speedPressed: false, breathPressed: false, boost: 1,
   jumpPressed: false, flyPressed: false, attackPressed: false, attackReleased: false, grabPressed: false, slamPressed: false,
   aimOrigin: { x: 0, y: 5, z: 0 }, aimDir: { x: 0, y: 0, z: 1 },
 });

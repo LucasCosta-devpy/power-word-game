@@ -17,7 +17,7 @@
     <div id="banner"><b></b><span></span></div>
     <div id="crosshair"></div>
     <div id="speed" hidden></div>
-    <div id="status"><span id="clock"></span><span id="fame"></span><span id="wanted"></span><span class="keys"><kbd>H</kbd> comandos</span></div>
+    <div id="status"><span id="clock"></span><span id="fame"></span><span id="wanted"></span><span id="gear">Velocidade ×1</span><span class="keys"><kbd>Z</kbd></span><span class="keys"><kbd>H</kbd> comandos</span></div>
     <div id="tag" hidden></div>
     <aside id="card" hidden></aside>
     <div id="avatars" hidden><h3>Núcleo Prisma <small>Aperte o número para se transformar · <kbd>T</kbd> fecha</small></h3><div id="avatar-grid"></div></div>
@@ -30,7 +30,8 @@
       <h4>Movimento</h4>
       <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> andar ou voar · <kbd>Shift</kbd> correr / turbo</p>
       <p><kbd>Espaço</kbd> pular; 2× voar · <kbd>F</kbd> voo · <kbd>C</kbd> descer</p>
-      <p><kbd>R</kbd> supervelocidade</p>
+      <p><kbd>R</kbd> supervelocidade · <kbd>Z</kbd> muda a velocidade (×1 a ×5)</p>
+      <p><kbd>K</kbd> coloca ou tira a capa</p>
       <h4>Poderes</h4>
       <p><kbd>Clique</kbd> soco · <kbd>Q</kbd> impacto no chão</p>
       <p><kbd>E</kbd> levantar ou soltar · segurar clique arremessa</p>
@@ -93,6 +94,8 @@
       <dt>Segurar clique</dt><dd>carregar o arremesso; solte para lançar</dd>
       <dt><kbd>Q</kbd></dt><dd>impacto no chão (quanto mais alto, mais forte)</dd>
       <dt><kbd>R</kbd></dt><dd>supervelocidade, no chão e no ar</dd>
+      <dt><kbd>Z</kbd></dt><dd>aumentar a velocidade do voo e da corrida</dd>
+      <dt><kbd>K</kbd></dt><dd>colocar ou tirar a capa</dd>
       <dt><kbd>V</kbd> / botão direito</dt><dd>poder principal do avatar</dd>
       <dt><kbd>G</kbd></dt><dd>poder especial do avatar</dd>
       <dt><kbd>T</kbd> e <kbd>1</kbd>–<kbd>8</kbd></dt><dd>tabela de avatares e transformação</dd>
@@ -114,6 +117,8 @@
       <button id="btn-save">Salvar agora</button>
       <button id="btn-help">Controles</button>
       <button id="btn-fullscreen">Tela cheia</button>
+      <button id="btn-speed">Velocidade ×1</button>
+      <label>Capa <input id="cape" type="checkbox" /></label>
       <label>Gráficos
         <select class="quality"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select>
       </label>

@@ -32,6 +32,12 @@ export class GameView {
   private velocity = new THREE.Vector3();
   private focus = new THREE.Vector3();
   private distance = 7;
+  /** Velocidade suavizada: a diferença para a real empurra a câmera para trás. */
+  private trail = new THREE.Vector3();
+  private lag = new THREE.Vector3();
+  private lift = 1.1;
+  /** Só para inspeção em desenvolvimento: gira a câmera em volta do herói. */
+  peek = 0;
   private baseRadius = 4;
   private ray = new THREE.Ray();
   /** Direção da mira, atualizada a cada quadro. */
@@ -124,6 +130,13 @@ export class GameView {
     }
   }
 
+  /** Liga ou desliga a capa; devolve como ficou. */
+  toggleCape(choice: boolean | null = !this.hero.wearsCape) {
+    this.hero.setCape(choice);
+    this.orbit.setCape(choice);
+    return this.hero.wearsCape;
+  }
+
   /** Projeta a posição de um pedestre na tela, para os balões de fala. */
   projectPed(i: number, snapshot: Float32Array, out: { x: number; y: number }): boolean {
     const p = this.actors.pedPosition(i, snapshot, this.focus);
@@ -213,7 +226,7 @@ export class GameView {
     // Do alto enxerga-se mais longe.
     this.city.radius = this.baseRadius + Math.max(0, Math.min(2, Math.floor((this.playerPos.y - 8) / 14)));
     this.environment.setRange(this.city.radius * PITCH + 30, dt);
-    this.city.update(this.playerPos, speed > 30 ? 2 : 1);
+    this.city.update(this.playerPos, speed > 90 ? 4 : speed > 30 ? 2 : 1);
     this.updateBeams(s, time);
     this.updateShots(s);
     this.threats.update(s, time, dt);
@@ -231,7 +244,10 @@ export class GameView {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
       this.camera.updateProjectionMatrix();
     }
-    const wanted = (holding ? 11 : mode === PlayerMode.Flying ? 8.5 : 6.5) * zoom * (1 + (size - 1) * 0.85);
+    const wanted = (holding ? 11 : mode === PlayerMode.Flying ? 8.5 + Math.min(3, speed * 0.025) : 6.5) * zoom * (1 + (size - 1) * 0.85);
+    this.trail.lerp(this.velocity, Math.min(1, dt * 3.5));
+    this.lag.subVectors(this.trail, this.velocity).multiplyScalar(0.07).clampLength(0, 2.4 * Math.min(1, zoom));
+    this.lift += ((holding ? 2.2 : 1.1) - this.lift) * Math.min(1, dt * 5);
     this.distance += (wanted - this.distance) * Math.min(1, dt * 4);
     // Sem distância nenhuma, a câmera vai para os olhos do herói.
     const first = zoom === 0 && this.distance < 0.9;
@@ -245,11 +261,13 @@ export class GameView {
     else {
       const side = Math.min(1, this.distance / 4);
       const shoulder = (holding ? 1.8 : 0.9) * side * size;
-      const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + (holding ? 2.2 : 1.1) + (size - 1) * 1.7, this.playerPos.z + Math.sin(yaw) * shoulder);
+      const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + this.lift + (size - 1) * 1.7, this.playerPos.z + Math.sin(yaw) * shoulder);
       this.ray.origin.copy(pivot);
       this.ray.direction.copy(this.aim).negate();
       const free = Math.max(0.6, this.city.raycast(this.ray, this.distance) - 0.3);
       this.eye.copy(pivot).addScaledVector(this.ray.direction, free);
+      // Só atrasa em campo aberto, para nunca atravessar uma parede.
+      if (free >= this.distance - 0.5) this.eye.add(this.lag);
     }
     this.eye.y = Math.max(0.4, this.eye.y);
     this.camera.position.copy(this.eye);
@@ -257,6 +275,12 @@ export class GameView {
     const shake = this.effects.shake;
     this.camera.position.x += (Math.random() - 0.5) * shake * 0.5;
     this.camera.position.y += (Math.random() - 0.5) * shake * 0.5;
+
+    if (this.peek) {
+      this.focus.subVectors(this.camera.position, this.playerPos).applyAxisAngle(this.camera.up, this.peek);
+      this.camera.position.addVectors(this.playerPos, this.focus);
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y + 0.3, this.playerPos.z);
+    }
 
     this.effects.update(dt);
     this.environment.follow(this.playerPos, this.camera.position, time, dt, s[H.hour]!);

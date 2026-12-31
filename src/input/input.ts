@@ -5,6 +5,8 @@ import type { Vec3 } from '../shared/math';
 const DOUBLE_TAP_MS = 300;
 /** Distâncias de câmera (multiplicadores). Zero é primeira pessoa. */
 const ZOOMS = [0, 0.4, 0.65, 1, 1.5, 2.2, 3.2, 4.5, 6.5];
+/** Marchas de velocidade no voo e na corrida. */
+export const BOOSTS = [1, 2, 3, 5];
 
 export class Input {
   yaw = Math.PI;
@@ -17,6 +19,16 @@ export class Input {
   private edges = emptyInput();
   private lastSpace = 0;
   private zoomStep = 3;
+  private gear = 0;
+
+  get boost() {
+    return BOOSTS[this.gear]!;
+  }
+
+  cycleBoost() {
+    this.gear = (this.gear + 1) % BOOSTS.length;
+    return this.boost;
+  }
 
   get zoom() {
     return ZOOMS[this.zoomStep]!;
@@ -94,6 +106,7 @@ export class Input {
       sprint: this.down('ShiftLeft', 'ShiftRight'),
       attackHeld: this.attack,
       beamHeld: this.beam || this.down('KeyV'),
+      boost: this.boost,
       aimOrigin: { x: aimOrigin.x, y: aimOrigin.y, z: aimOrigin.z },
       aimDir: { x: aimDir.x, y: aimDir.y, z: aimDir.z },
     };

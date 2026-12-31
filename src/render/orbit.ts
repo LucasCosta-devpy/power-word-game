@@ -42,6 +42,8 @@ export interface OrbitInfo {
   /** País sob o herói (índice do mais próximo). */
   theme: number;
   canLand: boolean;
+  /** Andamento do mergulho de volta, de 0 a 1. */
+  dive: number;
   labels: { text: string; x: number; y: number; visible: boolean; target: boolean }[];
 }
 
@@ -49,7 +51,7 @@ export class Orbit {
   active = false;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
-  readonly info: OrbitInfo = { altitudeKm: 0, theme: 0, canLand: false, labels: THEMES.map((t) => ({ text: `${t.city}, ${t.country}`, x: 0, y: 0, visible: false, target: false })) };
+  readonly info: OrbitInfo = { altitudeKm: 0, theme: 0, canLand: false, dive: 0, labels: THEMES.map((t) => ({ text: `${t.city}, ${t.country}`, x: 0, y: 0, visible: false, target: false })) };
   private globe = new THREE.Group();
   private clouds: THREE.Mesh;
   private holder = new THREE.Group();
@@ -61,6 +63,12 @@ export class Orbit {
   private age = 0;
   private origin = { x: 0, z: 0, theme: 0 };
   private velocity = new THREE.Vector3();
+  /** Comandos suavizados: o voo tem inércia. */
+  private drift = new THREE.Vector3();
+  private sink = 0;
+  private dive = 0;
+  private air = { wind: new THREE.Vector3(), gravity: new THREE.Vector3(), floor: -Infinity };
+  private facing = new THREE.Quaternion();
 
   constructor() {
     this.scene.background = new THREE.Color(0x02040b);
@@ -106,6 +114,10 @@ export class Orbit {
     this.hero.root.scale.setScalar(1);
   }
 
+  setCape(choice: boolean | null) {
+    this.hero.setCape(choice);
+  }
+
   resize(aspect: number) {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -118,6 +130,10 @@ export class Orbit {
     [this.lon, this.lat] = CITY_GEO[this.origin.theme]!;
     this.height = 0;
     this.age = 0;
+    this.dive = 0;
+    this.info.dive = 0;
+    this.drift.set(0, 0, 0);
+    this.sink = 0;
   }
 
   private nearest() {
@@ -134,13 +150,17 @@ export class Orbit {
   /** Avança o voo orbital. Devolve o ponto do mundo quando o herói mergulha de volta. */
   update(dt: number, input: InputState | null, time: number): { x: number; z: number } | null {
     this.age += dt;
-    const moveX = input?.moveX ?? 0;
-    const moveZ = input?.moveZ ?? 0;
-    const rise = Number(input?.up ?? false) - Number(input?.down ?? false);
-    this.height = clamp(this.height + rise * dt * (input?.sprint ? 0.9 : 0.4), 0, 1);
-    const speed = lerp(16, 48, this.height) * (input?.sprint ? 2.6 : 1);
-    this.lat = clamp(this.lat + moveZ * speed * dt, -78, 78);
-    this.lon = ((this.lon + (moveX * speed * dt) / Math.cos(this.lat * RAD) + 540) % 360) - 180;
+    const diving = this.dive > 0;
+    const ease = 1 - Math.exp(-2.6 * dt);
+    this.drift.x += ((diving ? 0 : input?.moveX ?? 0) - this.drift.x) * ease;
+    this.drift.z += ((diving ? 0 : input?.moveZ ?? 0) - this.drift.z) * ease;
+    const rise = diving ? -1 : Number(input?.up ?? false) - Number(input?.down ?? false);
+    this.sink += (rise - this.sink) * ease;
+    this.height = clamp(this.height + this.sink * dt * (input?.sprint ? 0.9 : 0.4), 0, 1);
+    const gear = 1 + ((input?.boost ?? 1) - 1) * 0.35;
+    const speed = lerp(16, 48, this.height) * (input?.sprint ? 2.6 : 1) * gear;
+    this.lat = clamp(this.lat + this.drift.z * speed * dt, -78, 78);
+    this.lon = ((this.lon + (this.drift.x * speed * dt) / Math.cos(this.lat * RAD) + 540) % 360) - 180;
 
     this.globe.rotation.set(this.lat * RAD, -Math.PI / 2 - this.lon * RAD, 0, 'XYZ');
     this.clouds.rotation.y = time * 0.004;
@@ -148,21 +168,39 @@ export class Orbit {
     // Perto: olhando o horizonte curvo. Longe: o planeta inteiro.
     const t = this.height * this.height * (3 - 2 * this.height);
     const c = this.camera;
-    c.position.set(0, lerp(-58, 0, t), lerp(116, 340, t));
+    // Na chegada a câmera recua devagar, revelando o planeta.
+    const intro = 1 - (1 - Math.min(1, this.age / 2.4)) ** 3;
+    const pull = 0.8 + 0.2 * intro;
+    c.position.set(0, lerp(-58, 0, t) * pull + (1 - intro) * 14, lerp(116, 340, t) * pull);
     const a = (Math.PI / 2) * t;
     c.up.set(0, Math.sin(a), Math.cos(a));
-    c.lookAt(0, lerp(52, 0, t), lerp(84, 0, t));
+    const target = new THREE.Vector3(0, lerp(52, 0, t), lerp(84, 0, t));
+    const plunge = this.dive * this.dive;
+    c.position.lerp(target, plunge * 0.36);
+    c.lookAt(target);
+    // Leve balanço nas curvas, como uma câmera acompanhando.
+    c.rotateZ(this.drift.x * 0.05);
     c.updateMatrixWorld();
 
     // O herói flutua um pouco à frente da câmera.
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion);
-    this.holder.position.copy(c.position).addScaledVector(forward, 9).addScaledVector(up, -3.4 + Math.sin(time * 1.4) * 0.06);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(c.quaternion);
+    this.holder.position.copy(c.position)
+      .addScaledVector(forward, 9 + this.drift.z * 1.1 + plunge * 4)
+      .addScaledVector(up, -3.4 + Math.sin(time * 1.1) * 0.14 + this.sink * 0.7)
+      .addScaledVector(right, this.drift.x * 1.2 + Math.sin(time * 0.63) * 0.12);
     this.lamp.position.copy(c.position).addScaledVector(forward, 4).addScaledVector(up, 1.5);
-    this.holder.quaternion.copy(c.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
-    const moving = moveX !== 0 || moveZ !== 0;
-    this.velocity.set(0, rise * 6, moving ? (input?.sprint ? 45 : 22) : 0);
-    this.hero.update(new THREE.Vector3(0, PLAYER_FEET, 0), Math.atan2(-moveX, Math.max(0.01, moveZ)) * (moving ? 0.5 : 0), PlayerMode.Flying, this.velocity, false, 0, time, dt);
+    this.holder.quaternion.copy(c.quaternion).multiply(this.facing.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+
+    const push = input?.sprint ? 46 : 24;
+    this.velocity.set(-this.drift.x * push, this.sink * 17, this.drift.z * push);
+    if (diving) this.velocity.set(0, -30 * this.dive, 42 * this.dive);
+    const heading = Math.atan2(-this.drift.x, Math.abs(this.drift.z) + 0.4) * Math.min(1, Math.abs(this.drift.x));
+    // No vácuo a capa boia: quase sem peso e com uma brisa preguiçosa.
+    this.air.wind.set(Math.sin(time * 0.7) * 2.5, Math.sin(time * 0.93) * 2, -3).sub(this.velocity).applyQuaternion(this.holder.quaternion);
+    this.air.gravity.set(0, -2, 0).applyQuaternion(this.holder.quaternion);
+    this.hero.update(new THREE.Vector3(0, PLAYER_FEET, 0), heading, PlayerMode.Flying, this.velocity, false, 0, time, dt, this.air);
 
     const theme = this.nearest();
     this.info.theme = theme;
@@ -181,7 +219,10 @@ export class Orbit {
       label.target = i === theme;
     });
 
-    if (!(this.info.canLand && input?.down)) return null;
+    if (this.info.canLand && input?.down && this.dive === 0) this.dive = 1e-4;
+    if (this.dive > 0) this.dive = Math.min(1, this.dive + dt / 1.4);
+    this.info.dive = this.dive;
+    if (this.dive < 1) return null;
     this.active = false;
     if (theme === this.origin.theme) return { x: this.origin.x, z: this.origin.z };
     return { x: blockCenter(HOME[theme]! * MACRO), z: blockCenter(0) + 14 };

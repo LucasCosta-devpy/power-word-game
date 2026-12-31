@@ -151,6 +151,8 @@ async function load(save: SaveData | null) {
   send({ t: 'init', seed, save });
   view = await GameView.create(canvas, seed, save, settings.quality, async (v) => { renderProgress = v; report(); await nextFrame(); });
   await ready;
+  const cape = localStorage.getItem('cape');
+  if (cape) view.toggleCape(cape === 'on');
   setLoading(1, 'Pronto!');
   if (save) input.yaw = Math.PI;
 }
@@ -237,7 +239,7 @@ function frame(now: number) {
 
   const s = prev ? blend(prev, curr, Math.min(1, (performance.now() - receivedAt) / 1000 / interval)) : curr;
   const keys = playing ? input.read(view.camera.position, view.aim) : null;
-  flash = Math.max(0, flash - dt * 1.2);
+  flash = Math.max(0, flash - dt * 0.9);
 
   // Acima da atmosfera o jogo troca para o globo; a simulação só mantém o herói pairando.
   if (playing && !view.orbit.active && !diving && s[H.py]! >= SPACE_ALT) {
@@ -267,7 +269,11 @@ function frame(now: number) {
     const arrived = Math.hypot(s[H.px]! - diving.x, s[H.pz]! - diving.z) < 30;
     if (arrived && diving.time > 1.2) diving = null;
   }
-  $('fade').style.opacity = String(Math.max(flash, view.orbit.active ? 0 : view.cloudCover));
+  // Escurece aos poucos na saída da atmosfera e clareia na reentrada.
+  const leaving = view.orbit.active ? 0 : THREE.MathUtils.smoothstep(s[H.py]!, SPACE_ALT - 40, SPACE_ALT) * (diving ? 0 : 1);
+  const arriving = view.orbit.active ? THREE.MathUtils.smoothstep(view.orbit.info.dive, 0.6, 1) : 0;
+  $('fade').style.background = diving || arriving > 0 ? '#dcebfa' : '#04081a';
+  $('fade').style.opacity = String(Math.max(flash, leaving, arriving));
   if (view.orbit.active) return;
 
   hud.update(s);
@@ -323,6 +329,24 @@ const toggleFullscreen = () => {
   else void document.documentElement.requestFullscreen();
 };
 
+function showSettings() {
+  $('btn-speed').textContent = `Velocidade ×${input.boost}`;
+}
+
+function changeSpeed() {
+  hud.toast(`Velocidade de voo e corrida ×${input.cycleBoost()}`);
+  hud.updateSpeed(input.boost);
+  showSettings();
+}
+
+function toggleCape() {
+  if (!view) return;
+  const on = view.toggleCape();
+  localStorage.setItem('cape', on ? 'on' : 'off');
+  $<HTMLInputElement>('cape').checked = on;
+  hud.toast(on ? 'Capa colocada' : 'Capa retirada');
+}
+
 async function boot() {
   bindSettings();
   hud.buildAvatars();
@@ -341,6 +365,10 @@ async function boot() {
   $('btn-save').addEventListener('click', () => { send({ t: 'save' }); hud.toast('Jogo salvo.'); });
   $('btn-help').addEventListener('click', () => { $('pause').hidden = true; $('tutorial').hidden = false; });
   $('btn-fullscreen').addEventListener('click', toggleFullscreen);
+  $('btn-speed').addEventListener('click', changeSpeed);
+  $<HTMLInputElement>('cape').checked = localStorage.getItem('cape') !== 'off';
+  $('cape').addEventListener('change', toggleCape);
+  showSettings();
   $('btn-restart').addEventListener('click', () => {
     if (!confirm('Começar um novo jogo? O salvamento atual será substituído.')) return;
     sessionStorage.setItem('new-game', '1');
@@ -361,6 +389,8 @@ async function boot() {
   });
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyP') hud.togglePerf();
+    if (e.code === 'KeyZ' && playing) changeSpeed();
+    if (e.code === 'KeyK' && playing) toggleCape();
     if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
     if (e.code === 'KeyT' && playing) {
       $('avatars').hidden = !$('avatars').hidden;
@@ -405,6 +435,7 @@ if (import.meta.env.DEV) {
       teleport: (x: number, y: number, z: number) => send({ t: 'debug', teleport: new THREE.Vector3(x, y, z) }),
       orbit: () => view.orbit.active && { theme: view.orbit.info.theme, km: view.orbit.info.altitudeKm, canLand: view.orbit.info.canLand },
       zoom: (steps: number) => input.zoomBy(steps),
+      peek: (angle: number) => (view.peek = angle),
       form: (id: number) => send({ t: 'form', id }),
       mission: (id: number) => send({ t: 'mission', id }),
       threats: () => {
