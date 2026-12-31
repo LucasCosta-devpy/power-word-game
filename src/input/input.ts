@@ -3,10 +3,27 @@ import { emptyInput, type InputState } from '../shared/protocol';
 import type { Vec3 } from '../shared/math';
 
 const DOUBLE_TAP_MS = 300;
+/** Pixels num único evento acima dos quais não é movimento de mão. */
+const SPIKE = 600;
 /** Distâncias de câmera (multiplicadores). Zero é primeira pessoa. */
 const ZOOMS = [0, 0.4, 0.65, 1, 1.5, 2.2, 3.2, 4.5, 6.5];
 /** Marchas de velocidade no voo e na corrida. */
 export const BOOSTS = [1, 2, 3, 5];
+
+/**
+ * Trava o ponteiro pedindo o movimento bruto do mouse. No modo comum o Chrome
+ * recoloca o cursor escondido no meio da janela e, se ele esbarra na borda da
+ * tela, o giro para um dos lados para de responder.
+ */
+export async function lockPointer(canvas: HTMLCanvasElement) {
+  try {
+    await canvas.requestPointerLock({ unadjustedMovement: true });
+  } catch (error) {
+    // Sem suporte ao modo bruto: usa o comum. Recusa por outro motivo se resolve com um clique.
+    if ((error as DOMException).name !== 'NotSupportedError') return;
+    await Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+  }
+}
 
 export class Input {
   yaw = Math.PI;
@@ -78,6 +95,8 @@ export class Input {
     });
     window.addEventListener('mousemove', (e) => {
       if (!this.enabled || document.pointerLockElement !== canvas) return;
+      // O Chrome às vezes entrega um salto enorme no sentido contrário: descarta.
+      if (Math.abs(e.movementX) > SPIKE || Math.abs(e.movementY) > SPIKE) return;
       this.yaw -= e.movementX * this.sensitivity;
       this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch - e.movementY * this.sensitivity));
     });

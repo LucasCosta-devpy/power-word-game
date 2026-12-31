@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Sfx } from './audio/audio';
-import { Input } from './input/input';
+import { Input, lockPointer } from './input/input';
 import { GameView, type Quality } from './render/view';
 import { readSave, writeSave } from './save/storage';
 import { DEFAULT_SEED, DT, MAX_CARS, SPACE_ALT, blockIndex } from './shared/constants';
@@ -163,10 +163,6 @@ function fail(message: string) {
   setLoading(0, `Erro: ${message}`);
 }
 
-function lockPointer() {
-  // O navegador pode recusar o travamento logo após sair dele; basta clicar de novo.
-  void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
-}
 
 function resume() {
   $('menu').hidden = true;
@@ -179,7 +175,7 @@ function resume() {
   sfx.setVolume(settings.volume);
   sfx.speech = settings.speech;
   send({ t: 'pause', paused: false });
-  lockPointer();
+  void lockPointer(canvas);
 }
 
 function pause() {
@@ -187,6 +183,8 @@ function pause() {
   playing = false;
   input.enabled = false;
   input.clear();
+  // Devolve o mouse ao computador.
+  if (document.pointerLockElement) document.exitPointerLock();
   send({ t: 'pause', paused: true });
   send({ t: 'save' });
   sfx.suspend();
@@ -380,7 +378,7 @@ async function boot() {
   }
 
   window.addEventListener('resize', () => view?.resize());
-  canvas.addEventListener('click', () => { if (playing) lockPointer(); });
+  canvas.addEventListener('click', () => { if (playing) void lockPointer(canvas); });
   let locked = false;
   document.addEventListener('pointerlockchange', () => {
     const now = document.pointerLockElement === canvas;
@@ -425,6 +423,8 @@ async function boot() {
     if (e.code === 'Escape' && playing && !document.pointerLockElement) pause();
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  // Trocar de janela (Alt+Tab, outro programa) também pausa e solta o mouse.
+  window.addEventListener('blur', pause);
   setInterval(() => { if (playing) send({ t: 'save' }); }, 10_000);
 }
 
