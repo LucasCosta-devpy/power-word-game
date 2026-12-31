@@ -122,7 +122,7 @@ describe('ameaças', () => {
 
   it('o evento automático avisa antes de acontecer', async () => {
     const sim = await create();
-    run(sim, 60 * 151);
+    run(sim, 60 * 76);
     expect(sim.story.event).not.toBeNull();
     expect(events.some((e) => e.t === 'news')).toBe(true);
     expect(sim.threats.list).toHaveLength(0);
@@ -185,5 +185,33 @@ describe('reação das pessoas', () => {
     events.length = 0;
     run(sim, 30);
     expect(events.some((e) => e.t === 'fx' && e.kind === 'cheer')).toBe(true);
+  });
+});
+
+describe('gangues', () => {
+  it('as duas gangues lutam entre si sem dar fama a quem só assiste', async () => {
+    const sim = await create();
+    sim.player.teleport({ x: 0, y: 40, z: 30 });
+    sim.player.mode = 2;
+    sim.story.start(MissionId.Gangues);
+    const gang = () => sim.threats.list.filter((t) => t.kind === ThreatKind.GangRed || t.kind === ThreatKind.GangBlue);
+    expect(gang().length).toBe(12);
+    run(sim, 60 * 20);
+    expect(gang().length).toBeLessThan(12);
+    expect(sim.fame).toBeLessThanOrEqual(14);
+  });
+
+  it('o aríete derruba paredes por onde passa', async () => {
+    const sim = await create();
+    const def = [...sim.blocks.values()].find((b) => b.buildings.length)!;
+    const b = def.buildings[0]!;
+    const wall = def.chunks.slice(b.first, b.first + b.count).find((c) => c.level === 0 && c.face === 0)!;
+    // O herói espera do outro lado do prédio: o caminho do aríete é através dele.
+    sim.player.teleport({ x: wall.x, y: PLAYER_FEET, z: b.z - b.nz * 1.5 - 8 });
+    sim.threats.spawn(ThreatKind.Demolisher, wall.x, 0, wall.z + 7);
+    run(sim, 60 * 5);
+    let broken = 0;
+    for (const e of events) if (e.t === 'broken') broken += e.ids.length;
+    expect(broken).toBeGreaterThan(3);
   });
 });

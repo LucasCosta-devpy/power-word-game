@@ -1,5 +1,5 @@
 /** Tipos de ameaça (e de alvo de missão), com os atributos usados nos dois lados. */
-export const enum ThreatKind { Piro, Golias, Vendaval, Golem, Serpe, Alien, Ship, Police, Guardian, Fire, Victim, Van, PoliceCar }
+export const enum ThreatKind { Piro, Golias, Vendaval, Golem, Serpe, Alien, Ship, Police, Guardian, Fire, Victim, Van, PoliceCar, GangRed, GangBlue, Demolisher, Specter }
 export const enum ThreatState { Emerging, Moving, Attacking, Stunned, Dying }
 
 export interface ThreatDef {
@@ -33,7 +33,13 @@ export const THREATS: Record<ThreatKind, ThreatDef> = {
   [ThreatKind.Victim]: def('Pessoa em perigo', 1, 0.5, 1.8, 0, 0, 0),
   [ThreatKind.Van]: def('Furgão', 260, 1.8, 2.4, 17, 0, 0, true),
   [ThreatKind.PoliceCar]: def('Viatura', 220, 1.7, 1.8, 17, 0, -3),
+  [ThreatKind.GangRed]: def('Gangue Vermelha', 90, 0.6, 1.9, 5.5, 1.7, 2),
+  [ThreatKind.GangBlue]: def('Gangue Azul', 90, 0.6, 1.9, 5.5, 1.7, 2),
+  [ThreatKind.Demolisher]: def('Aríete', 1300, 1.4, 4, 10, 2.6, 22, true),
+  [ThreatKind.Specter]: def('Espectro', 620, 0.7, 2.2, 6, 2.4, 18, true),
 };
+
+export const isGang = (kind: ThreatKind) => kind === ThreatKind.GangRed || kind === ThreatKind.GangBlue;
 
 /** Ameaças que atacam (as demais são objetivos). */
 export const isHostile = (kind: ThreatKind) => kind !== ThreatKind.Fire && kind !== ThreatKind.Victim && kind !== ThreatKind.Van && kind !== ThreatKind.PoliceCar;

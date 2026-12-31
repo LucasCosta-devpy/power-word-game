@@ -7,7 +7,7 @@ import { distance, type Vec3 } from '../shared/math';
 import { MissionId, MISSIONS } from '../shared/missions';
 import { cityPopulation, fullName, type Person } from '../shared/society';
 import { THEMES } from '../shared/themes';
-import { THREATS, ThreatKind, ThreatState } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isGang } from '../shared/threats';
 import { ChunkKind, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
@@ -28,8 +28,8 @@ export interface StoryHost {
   remember(person: number, text: string): void;
 }
 
-type EventKind = 'vilao' | 'monstro' | 'invasao';
-interface WorldEvent { kind: EventKind; warning: number; site: Vec3; threat: number; age: number; villain: Person | null; tag: number }
+type EventKind = 'vilao' | 'monstro' | 'invasao' | 'gangue';
+interface WorldEvent { kind: EventKind; warning: number; site: Vec3; threat: number; age: number; villain: Person | null; tag: number; kills: number }
 
 export interface MissionState {
   id: MissionId;
@@ -45,10 +45,10 @@ export interface MissionState {
   wrecks: Set<number>;
 }
 
-const FIRST_EVENT = 150;
+const FIRST_EVENT = 75;
 /** Fama a partir da qual a polícia é chamada. */
 const WANTED_FAME = -30;
-const VILLAIN_KINDS = [ThreatKind.Piro, ThreatKind.Golias, ThreatKind.Vendaval];
+const VILLAIN_KINDS = [ThreatKind.Piro, ThreatKind.Golias, ThreatKind.Vendaval, ThreatKind.Demolisher, ThreatKind.Specter];
 const ORIGINS = [
   'sobreviveu a uma explosão no laboratório e nunca mais foi a mesma pessoa',
   'perdeu o emprego, roubou um experimento e jurou vingança',
@@ -61,6 +61,8 @@ export class Story {
   /** Calor do que o herói anda aprontando: chama a polícia. */
   heat = 0;
   private nextEvent = FIRST_EVENT;
+  /** Sem ocorrências automáticas (usado nos testes da cidade em repouso). */
+  calm = false;
   private nextTag = 10;
   private dispatch = 0;
   private called = false;
@@ -143,6 +145,20 @@ export class Story {
     return threat;
   }
 
+  /** Dois bandos frente a frente numa rua. */
+  private spawnGangs(tag: number, site: Vec3, size: number) {
+    const { rng } = this.ctx;
+    const x = Math.round(site.x / PITCH) * PITCH;
+    for (const [kind, end] of [[ThreatKind.GangRed, -1], [ThreatKind.GangBlue, 1]] as const) {
+      for (let k = 0; k < size; k++) {
+        const t = this.host.threats.spawn(kind, x + rng.range(-3, 3), 0, site.z + end * (9 + k * 1.8), tag);
+        if (t) t.goal = { x, y: 0, z: site.z };
+      }
+    }
+    this.sound('siren', site);
+    this.news(`Guerra de gangues em ${THEMES[themeAt(site.x, site.z)]!.city}: tiros e coquetéis no meio da rua!`);
+  }
+
   private building(min: number, max: number, test: (b: BuildingDef) => boolean = () => true): { block: number; b: BuildingDef } | null {
     const p = this.host.player.pos;
     const list: { block: number; b: BuildingDef }[] = [];
@@ -220,6 +236,10 @@ export class Story {
       case MissionId.Vilao:
         this.spawnVillain(tag);
         break;
+      case MissionId.Gangues:
+        this.spawnGangs(tag, this.away(30, 55), 6);
+        m.total = 12;
+        break;
       case MissionId.Monstro:
         this.spawnMonster(tag, this.away(80, 110));
         break;
@@ -261,9 +281,10 @@ export class Story {
   }
 
   /** Uma ameaça foi derrotada. */
-  defeated(t: Threat) {
+  defeated(t: Threat, byHero = true) {
     const def = THREATS[t.kind];
-    if (t.kind !== ThreatKind.Van && t.kind !== ThreatKind.Fire) this.host.addFame(def.fame);
+    if (byHero && t.kind !== ThreatKind.Van && t.kind !== ThreatKind.Fire) this.host.addFame(def.fame);
+    if (byHero && this.event?.tag === t.tag && isGang(t.kind)) this.event.kills++;
     if (t.kind === ThreatKind.Police) this.offend(6);
     if (def.boss && t.kind !== ThreatKind.Van) this.news(`${def.name} foi derrotad${t.kind === ThreatKind.Ship || t.kind === ThreatKind.Guardian ? 'a' : 'o'}!`);
     if (this.event?.threat === t.uid) {
@@ -308,6 +329,10 @@ export class Story {
       case MissionId.Vilao:
       case MissionId.Monstro:
       case MissionId.Guardia:
+        if (!mine.length) this.finish(true);
+        break;
+      case MissionId.Gangues:
+        m.done = m.total - mine.length;
         if (!mine.length) this.finish(true);
         break;
       case MissionId.Invasao:
@@ -407,18 +432,19 @@ export class Story {
     const e = this.event;
     const player = this.host.player.pos;
     if (!e) {
-      if (this.mission || (this.nextEvent -= dt) > 0) return;
+      if (this.calm || this.mission || (this.nextEvent -= dt) > 0) return;
       const { rng } = this.ctx;
-      this.nextEvent = rng.range(200, 320);
+      this.nextEvent = rng.range(90, 170);
       const c = this.cityCenter();
       // Só acontece onde há cidade para ser ameaçada.
       if (Math.hypot(player.x - c.x, player.z - c.z) > 440) return;
       const roll = rng.next();
-      const kind: EventKind = roll < 0.5 ? 'vilao' : roll < 0.8 ? 'monstro' : 'invasao';
-      const site = this.away(90, 130);
-      this.event = { kind, warning: 14, site, threat: 0, age: 0, villain: null, tag: this.nextTag++ };
+      const kind: EventKind = roll < 0.35 ? 'gangue' : roll < 0.72 ? 'vilao' : roll < 0.87 ? 'monstro' : 'invasao';
+      const gang = kind === 'gangue';
+      const site = gang ? this.away(45, 75) : this.away(90, 130);
+      this.event = { kind, warning: gang ? 5 : 14, site, threat: 0, age: 0, villain: null, tag: this.nextTag++, kills: 0 };
       const city = THEMES[themeAt(c.x, c.z)]!.city;
-      this.news(kind === 'vilao' ? `Plantão: explosão estranha num laboratório de ${city}.`
+      this.news(gang ? `Plantão: duas gangues armadas estão se reunindo em ${city}.` : kind === 'vilao' ? `Plantão: explosão estranha num laboratório de ${city}.`
         : kind === 'monstro' ? `Plantão: tremores fortes sob ${city}. Sismógrafos disparam.`
           : `Plantão: observatório detecta um objeto entrando na atmosfera sobre ${city}.`);
       this.sound('siren', player);
@@ -431,6 +457,7 @@ export class Story {
       // Tremores cada vez mais fortes antes de o monstro sair.
       if (e.kind === 'monstro' && Math.floor(before / 3) !== Math.floor(e.warning / 3)) this.ctx.events.push({ t: 'fx', kind: 'collapse', x: e.site.x, y: 0.5, z: e.site.z, s: 1 });
       if (e.warning > 0) return;
+      if (e.kind === 'gangue') return this.spawnGangs(e.tag, e.site, this.ctx.rng.int(5, 8));
       if (e.kind === 'vilao') {
         const v = this.spawnVillain(e.tag);
         e.threat = v.threat?.uid ?? 0;
@@ -438,12 +465,26 @@ export class Story {
       } else e.threat = (e.kind === 'monstro' ? this.spawnMonster(e.tag, e.site) : this.spawnShip(e.tag))?.uid ?? 0;
       return;
     }
+    if (e.kind === 'gangue') return this.updateWar(e);
     const t = this.host.threats.find(e.threat);
     if (!t || e.age > 280 || distance(t, player) > 600) {
       if (t) this.news(`${THREATS[t.kind].name} recuou, deixando um rastro de destruição.`);
       this.host.threats.clear(e.tag);
       this.event = null;
     }
+  }
+
+  /** A guerra acaba quando um dos lados cai, ou quando cansam. */
+  private updateWar(e: WorldEvent) {
+    const alive = this.host.threats.list.filter((t) => t.tag === e.tag && t.state !== ThreatState.Dying);
+    const [red, blue] = [ThreatKind.GangRed, ThreatKind.GangBlue].map((k) => alive.filter((t) => t.kind === k).length);
+    if (red! > 0 && blue! > 0 && e.age < 150 && distance(e.site, this.host.player.pos) < 500) return;
+    if (e.kills >= 3) {
+      this.host.addFame(8);
+      this.news('A guerra de gangues acabou. Moradores agradecem a quem se meteu no meio.');
+    } else this.news('As gangues se dispersaram, deixando a rua destruída.');
+    this.host.threats.clear(e.tag);
+    this.event = null;
   }
 
   update(dt: number) {

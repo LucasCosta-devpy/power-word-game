@@ -9,6 +9,7 @@ import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
   PEDS_AT, PedState, PED_STRIDE, SHOTS_AT, SHOT_STRIDE, SNAPSHOT_LENGTH, THREATS_AT, THREAT_STRIDE, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
+import { MissionId } from './shared/missions';
 import { findPerson, fullName } from './shared/society';
 import { isCity } from './shared/worldgen';
 import { Hud } from './ui/hud';
@@ -416,6 +417,10 @@ async function boot() {
     if (e.code === 'KeyM' && playing) {
       $('missions').hidden = !$('missions').hidden;
       $('avatars').hidden = true;
+    }
+    if (e.code === 'KeyN' && playing && !$('missions').hidden) {
+      send({ t: 'mission', id: MissionId.Gangues });
+      $('missions').hidden = true;
     }
     if (e.code === 'KeyX' && playing && !$('missions').hidden) {
       send({ t: 'mission', id: -1 });

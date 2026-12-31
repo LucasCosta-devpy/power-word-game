@@ -135,7 +135,7 @@ export class Simulation {
         this.pedestrians.notify(at, r, kind);
         this.animals.scare(at, r * 0.6);
       },
-      defeated: (t) => this.story.defeated(t),
+      defeated: (t, byHero) => this.story.defeated(t, byHero),
     });
     this.story = new Story(this.ctx, {
       seed, player: this.player, threats: this.threats, destruction: this.destruction, vehicles: this.vehicles, blocks: this.blocks,
@@ -285,7 +285,7 @@ export class Simulation {
     if (shot.kind === ShotKind.Pebble) {
       // Pedrada de morador: incomoda, não quebra nada.
       this.ctx.events.push({ t: 'fx', kind: 'dust', x: at.x, y: at.y, z: at.z, s: 0.5 });
-      this.threats.hit(at, 0.4, shot.damage);
+      this.threats.hit(at, 0.4, shot.damage, 0, false, false);
       if (distance(at, this.player.pos) < 1.3 && this.fame <= -45) this.player.hurt(2);
       return;
     }
@@ -294,6 +294,10 @@ export class Simulation {
     this.ctx.events.push({ t: 'fx', kind: fx, x: at.x, y: at.y, z: at.z, s: shot.kind === ShotKind.Fire ? 1.5 : 1 });
     if (shot.kind === ShotKind.Fire) this.impact(at, 1.6, 8, dir, false);
     else if (shot.kind === ShotKind.Plasma) this.impact(at, 1, 5, dir, false);
+    else if (shot.kind === ShotKind.Dark) {
+      this.ctx.events.push({ t: 'fx', kind: 'dark', x: at.x, y: at.y, z: at.z, s: 3 });
+      this.impact(at, 2.4, 13, dir, false);
+    }
     else if (shot.kind === ShotKind.Rock) this.impact(at, 2.6, 18, dir, false);
     if (distance(at, this.player.pos) < shot.radius + 1.4) this.player.hurt(shot.damage);
   }

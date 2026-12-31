@@ -149,7 +149,7 @@ export class Hud {
         if (m.side !== side) return;
         const el = document.createElement('div');
         el.className = 'mission';
-        el.innerHTML = `<kbd>${(i + 1) % 10}</kbd><strong>${m.name}</strong><p>${m.brief}</p><small>Fama ${m.reward > 0 ? '+' : ''}${m.reward}${m.time ? ` · ${m.time} s` : ''}</small>`;
+        el.innerHTML = `<kbd>${i < 10 ? (i + 1) % 10 : 'N'}</kbd><strong>${m.name}</strong><p>${m.brief}</p><small>Fama ${m.reward > 0 ? '+' : ''}${m.reward}${m.time ? ` · ${m.time} s` : ''}</small>`;
         column.append(el);
       });
     }

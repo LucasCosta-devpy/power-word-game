@@ -1,5 +1,5 @@
 /** As missões: lado (herói ou vilão), objetivo e recompensa em fama. */
-export const enum MissionId { Resgate, Incendio, Assalto, Vilao, Monstro, Invasao, Demolicao, CarroForte, Caos, Guardia }
+export const enum MissionId { Resgate, Incendio, Assalto, Vilao, Monstro, Invasao, Demolicao, CarroForte, Caos, Guardia, Gangues }
 
 export interface Mission {
   id: MissionId;
@@ -23,4 +23,5 @@ export const MISSIONS: Mission[] = [
   { id: MissionId.CarroForte, side: 'vilão', name: 'Carro-forte', brief: 'O dinheiro da cidade está passando na rua.', objective: 'Destrua o carro-forte e leve o dinheiro ao esconderijo', time: 150, reward: -14 },
   { id: MissionId.Caos, side: 'vilão', name: 'Caos no trânsito', brief: 'Faça a cidade parar.', objective: 'Exploda 5 veículos', time: 120, reward: -12 },
   { id: MissionId.Guardia, side: 'vilão', name: 'Derrubar a Guardiã', brief: 'A Guardiã Solar vem atrás de você. Acabe com ela.', objective: 'Derrote a Guardiã Solar', time: 0, reward: -10 },
+  { id: MissionId.Gangues, side: 'herói', name: 'Guerra de gangues', brief: 'Duas gangues transformaram o bairro num campo de batalha.', objective: 'Derrube os integrantes das duas gangues', time: 0, reward: 14 },
 ];

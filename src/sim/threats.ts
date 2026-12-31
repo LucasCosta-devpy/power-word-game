@@ -4,7 +4,7 @@
  */
 import { MAX_THREATS, PITCH } from '../shared/constants';
 import { distance, lerpAngle, normalize, sub, type Vec3 } from '../shared/math';
-import { THREATS, ThreatKind, ThreatState, isHostile } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isGang, isHostile } from '../shared/threats';
 import { segment } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 import type { Player } from './player';
@@ -39,7 +39,7 @@ export interface ThreatHost {
   shockwave(center: Vec3, radius: number, power: number): void;
   impact(center: Vec3, radius: number, power: number, dir: Vec3): void;
   alarm(at: Vec3, radius: number, kind: 'monster' | 'alien' | 'villain'): void;
-  defeated(threat: Threat): void;
+  defeated(threat: Threat, byHero: boolean): void;
 }
 
 export class Threats {
@@ -75,7 +75,7 @@ export class Threats {
   }
 
   /** Fere tudo o que estiver numa esfera. Fogo só apaga com vento ou gelo. */
-  hit(center: Vec3, radius: number, damage: number, stun = 0, ram = false) {
+  hit(center: Vec3, radius: number, damage: number, stun = 0, ram = false, byHero = true) {
     for (const t of this.slots) {
       if (!t || t.state === ThreatState.Dying || t.kind === ThreatKind.Victim) continue;
       const def = THREATS[t.kind];
@@ -86,13 +86,13 @@ export class Threats {
         if (t.rammed > 0) continue;
         t.rammed = 0.6;
       }
-      this.damage(t, damage);
+      this.damage(t, damage, byHero);
       if (stun > 0 && !def.boss) t.stun = Math.max(t.stun, stun);
       else if (stun > 1) t.stun = Math.max(t.stun, stun * 0.35);
     }
   }
 
-  damage(t: Threat, amount: number) {
+  damage(t: Threat, amount: number, byHero = true) {
     if (t.state === ThreatState.Dying || t.state === ThreatState.Emerging) return;
     t.hp -= amount;
     if (t.hp > 0) return;
@@ -103,7 +103,7 @@ export class Threats {
     if (t.kind !== ThreatKind.Fire) {
       this.ctx.events.push({ t: 'fx', kind: t.kind === ThreatKind.Ship || t.kind === ThreatKind.Van ? 'explosion' : 'collapse', x: t.x, y: t.y + def.height / 2, z: t.z, s: Math.min(6, def.radius + 1) });
     }
-    this.host.defeated(t);
+    this.host.defeated(t, byHero);
   }
 
   /** Distância até a primeira ameaça no caminho do raio. */
@@ -214,6 +214,41 @@ export class Threats {
     this.ctx.events.push({ t: 'toast', text: 'Polícia: “Parado! Mãos ao alto!”' });
   }
 
+  /** Integrante de gangue: troca tiros com a rival e não poupa quem se mete. */
+  private brawl(t: Threat, dt: number, check: boolean, ready: boolean) {
+    const def = THREATS[t.kind];
+    const player = this.host.player.pos;
+    const rival = t.kind === ThreatKind.GangRed ? ThreatKind.GangBlue : ThreatKind.GangRed;
+    let foe: Threat | null = null;
+    let gap = 60;
+    for (const o of this.slots) {
+      if (!o || o.kind !== rival || o.state === ThreatState.Dying) continue;
+      const d = Math.hypot(o.x - t.x, o.z - t.z);
+      if (d < gap) { gap = d; foe = o; }
+    }
+    const flat = Math.hypot(player.x - t.x, player.z - t.z);
+    if (player.y < 9 && flat < Math.min(18, gap)) { foe = null; gap = flat; }
+    else if (!foe) gap = Math.hypot(t.goal.x - t.x, t.goal.z - t.z);
+    const at = foe ?? (gap === flat ? player : t.goal);
+    t.y = 0;
+    // Cada um luta de uma distância e se mexe de lado para não ficar parado.
+    if (gap > 9 + (t.uid % 4) * 2) this.move(t, at, def.speed, dt, check);
+    else {
+      t.yaw = lerpAngle(t.yaw, Math.atan2(at.x - t.x, at.z - t.z), Math.min(1, dt * 7));
+      const side = Math.sin(t.age * 1.7 + t.uid) * def.speed * 0.45 * dt;
+      t.x += Math.cos(t.yaw) * side;
+      t.z -= Math.sin(t.yaw) * side;
+    }
+    if (!ready || gap > 34 || (!foe && at === t.goal)) return;
+    const target = { x: at.x, y: foe ? 1.2 : player.y, z: at.z };
+    // Um em cada quatro arremessa coquetéis que arrebentam a rua.
+    if (t.uid % 4 === 0) this.shoot(t, ShotKind.Fire, target, 1.6, 26, 7, 0.35, 2.5);
+    else {
+      this.shoot(t, ShotKind.Bullet, target, 1.3, 70, 3, 0.12, 1.5);
+      if (foe && this.ctx.rng.chance(0.4)) this.damage(foe, 9, false);
+    }
+  }
+
   private act(t: Threat, dt: number, step: number) {
     const def = THREATS[t.kind];
     const player = this.host.player.pos;
@@ -228,6 +263,36 @@ export class Threats {
     t.state = t.cooldown > def.cooldown - 0.5 ? ThreatState.Attacking : ThreatState.Moving;
 
     switch (t.kind) {
+      case ThreatKind.GangRed:
+      case ThreatKind.GangBlue:
+        this.brawl(t, dt, check, ready);
+        break;
+      case ThreatKind.Demolisher: {
+        // Avança sem desviar: o que estiver na frente vira entulho.
+        if (flat > 4 || !near) this.move(t, prey, def.speed, dt, false);
+        else t.yaw = lerpAngle(t.yaw, Math.atan2(player.x - t.x, player.z - t.z), Math.min(1, dt * 4));
+        t.y = 0;
+        const front = { x: t.x + Math.sin(t.yaw) * 2.4, y: 2.2, z: t.z + Math.cos(t.yaw) * 2.4 };
+        if (step % 12 === 0) this.host.impact(front, 2.6, 15, { x: Math.sin(t.yaw), y: 0.2, z: Math.cos(t.yaw) });
+        if (!ready) break;
+        this.host.shockwave(front, 8, 17);
+        if (distance(front, player) < 8) this.host.player.hurt(14);
+        break;
+      }
+      case ThreatKind.Specter: {
+        t.y = 0;
+        t.yaw = Math.atan2(prey.x - t.x, prey.z - t.z);
+        if (!ready) break;
+        // Some e reaparece em outro ângulo antes de atirar.
+        const a = rng.range(0, Math.PI * 2);
+        this.ctx.events.push({ t: 'fx', kind: 'portal', x: t.x, y: 1.2, z: t.z, s: 1 });
+        t.x = prey.x + Math.sin(a) * 14;
+        t.z = prey.z + Math.cos(a) * 14;
+        t.yaw = Math.atan2(prey.x - t.x, prey.z - t.z);
+        this.ctx.events.push({ t: 'fx', kind: 'portal', x: t.x, y: 1.2, z: t.z, s: 1 });
+        for (let k = 0; k < 3; k++) this.shoot(t, ShotKind.Dark, near ? player : { x: t.goal.x, y: rng.range(2, 14), z: t.goal.z }, 1.5, 30, 9, 0.55, 3);
+        break;
+      }
       case ThreatKind.Police: {
         // Cada policial cerca por um lado, e não atira em quem está fora de alcance.
         const side = t.uid * 2.4 + t.age * 0.12;
@@ -330,7 +395,7 @@ export class Threats {
       }
       // A polícia não assusta os moradores como um vilão.
       if (isHostile(t.kind) && t.kind !== ThreatKind.Police && step % 60 === i % 60) {
-        this.host.alarm(t, def.height > 10 || t.kind === ThreatKind.Ship ? 80 : 30, t.kind === ThreatKind.Alien || t.kind === ThreatKind.Ship ? 'alien' : def.height > 10 ? 'monster' : 'villain');
+        this.host.alarm(t, isGang(t.kind) ? 24 : def.height > 10 || t.kind === ThreatKind.Ship ? 80 : 30, t.kind === ThreatKind.Alien || t.kind === ThreatKind.Ship ? 'alien' : def.height > 10 ? 'monster' : 'villain');
       }
       if (t.kind === ThreatKind.Fire) {
         if (step % 5 === 0) this.ctx.events.push({ t: 'fx', kind: 'fire', x: t.x, y: t.y + 0.5, z: t.z, s: 1.6 });

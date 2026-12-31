@@ -21,6 +21,10 @@ const HUMANS: Partial<Record<ThreatKind, Form>> = {
   [ThreatKind.Guardian]: style(FormId.Aurora, 1.15, { suit: 0xf4f1e6, dark: 0xb89a3a, accent: 0xffc83d, cape: 0xffd860, hair: 0xf7e3a1 }),
   [ThreatKind.Alien]: style(FormId.Aurora, 1, { suit: 0x39424e, dark: 0x1e242c, accent: 0x7dff6a, skin: 0x8fd18a, hair: 0x8fd18a, cape: null, bulk: 0.85, extra: 'alien' }),
   [ThreatKind.Police]: style(FormId.Aurora, 1, { suit: 0x1f3a68, dark: 0x14264a, accent: 0x223355, hair: 0x14264a, cape: null, extra: 'police' }),
+  [ThreatKind.GangRed]: style(FormId.Aurora, 1, { suit: 0xb3262b, dark: 0x2a1a1c, accent: 0x1a1a1a, hair: 0x1a1212, cape: null, extra: 'none' }),
+  [ThreatKind.GangBlue]: style(FormId.Aurora, 1.04, { suit: 0x2456b8, dark: 0x161d2e, accent: 0x1a1a1a, hair: 0xd9c38a, cape: null, extra: 'none' }),
+  [ThreatKind.Demolisher]: style(FormId.Basalto, 2, { suit: 0xd99a1c, dark: 0x3a3a40, accent: 0xff3b1f, skin: 0x6c7078, hair: 0x3a3a40, bulk: 1.5 }),
+  [ThreatKind.Specter]: style(FormId.Umbra, 1.2, { suit: 0x0f2a2e, dark: 0x061417, accent: 0x41ffd0, skin: 0x7fb8b0, cape: 0x0a1f24 }),
   [ThreatKind.Victim]: style(FormId.Aurora, 0.95, { suit: 0xd9638f, dark: 0x2f3b55, accent: 0x2f3b55, cape: null, extra: 'none' }),
 };
 

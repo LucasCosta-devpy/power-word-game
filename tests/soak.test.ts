@@ -7,6 +7,8 @@ beforeAll(async () => { await RAPIER.init(); });
 describe('cidade em repouso', () => {
   it('roda 2 minutos sem quebrar nada sozinha e sem travar o trânsito', async () => {
     const sim = await Simulation.create(RAPIER, 1337);
+    // Sem ocorrências: aqui só a rotina da cidade.
+    sim.story.calm = true;
     const last = new Map<number, { x: number; z: number; moved: number; age: number }>();
     let time = 0;
     let worst = 0;
