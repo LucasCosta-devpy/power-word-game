@@ -701,7 +701,7 @@ export class Simulation {
     out[H.mx] = m?.marker?.x ?? 0;
     out[H.my] = m?.marker?.y ?? 0;
     out[H.mz] = m?.marker?.z ?? 0;
-    out[H.wanted] = this.story.wanted;
+    out[H.wanted] = this.story.stars;
     for (let i = 0; i < MAX_THREATS; i++) {
       const t = this.threats.slots[i];
       const at = THREATS_AT + i * THREAT_STRIDE;

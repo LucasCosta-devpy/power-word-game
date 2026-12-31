@@ -136,6 +136,7 @@ describe('ameaças', () => {
     sim.story.offend(40);
     run(sim, 60);
     expect(police()).toHaveLength(0);
+    expect(sim.story.stars).toBe(0);
     sim.addFame(-60);
     run(sim, 60);
     // Chamar e chegar leva um tempo: ninguém brota do nada.

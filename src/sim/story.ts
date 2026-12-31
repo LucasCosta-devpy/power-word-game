@@ -78,9 +78,14 @@ export class Story {
     this.ctx.events.push({ t: 'fx', kind, x: at.x, y: at.y, z: at.z, s: 1 });
   }
 
-  /** 0 a 3 estrelas. */
+  /** Quanto o herói assustou a cidade há pouco, de 0 a 3. */
   get wanted() {
     return this.heat > 40 ? 3 : this.heat > 22 ? 2 : this.heat > 9 ? 1 : 0;
+  }
+
+  /** As estrelas de procurado: só contam contra quem já é vilão. */
+  get stars() {
+    return this.host.fame() <= WANTED_FAME ? this.wanted : 0;
   }
 
   /** Chamado quando o herói faz algo que assusta a cidade. */
@@ -407,7 +412,7 @@ export class Story {
     const threats = this.host.threats;
     const police = threats.list.filter((t) => t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar);
     const player = this.host.player.pos;
-    const wanted = this.host.fame() <= WANTED_FAME ? this.wanted : 0;
+    const wanted = this.stars;
     const lost = police.length > 0 && police.every((t) => Math.hypot(t.x - player.x, t.z - player.z) > 110);
     this.outOfSight = lost ? this.outOfSight + dt : 0;
     if (police.length && (wanted === 0 || this.outOfSight > 8)) return this.dismiss(wanted ? 'A polícia perdeu você de vista.' : 'A polícia encerrou a perseguição.');
