@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Superpower: Open World</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M18 2 6 18h8l-2 12 14-18h-9z' fill='%23ff7a1a'/></svg>" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" hidden>
+    <div id="bubbles"></div>
+    <div id="damage"></div>
+    <div id="crosshair"></div>
+    <pre id="perf"></pre>
+    <div id="toast"></div>
+    <div id="hint"></div>
+    <div id="charge" hidden><div id="charge-fill"></div></div>
+    <div id="vitals">
+      <div class="bar health"><span>VIDA</span><div><div id="health-fill"></div></div><b id="health-value">100</b></div>
+      <div class="bar energy"><span>ENERGIA</span><div><div id="energy-fill"></div></div><b id="energy-value">100</b></div>
+    </div>
+    <div id="powers">
+      <div id="power-strength" class="power"><strong>Superforça</strong><span><kbd>Clique</kbd> soco · <kbd>E</kbd> levantar · <kbd>Q</kbd> impacto</span></div>
+      <div id="power-flight" class="power"><strong>Voo</strong><span><kbd>F</kbd> ligar · <kbd>Espaço</kbd>/<kbd>C</kbd> altura · <kbd>Shift</kbd> turbo</span></div>
+    </div>
+  </div>
+
+  <div id="menu" class="screen">
+    <h1>SUPERPOWER<small>OPEN WORLD</small></h1>
+    <p>Voe, quebre, arremesse. A cidade reage.</p>
+    <div id="menu-buttons" class="stack" hidden>
+      <button id="btn-continue" class="primary">CONTINUAR</button>
+      <button id="btn-play" class="primary">JOGAR</button>
+      <label>Gráficos
+        <select class="quality"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select>
+      </label>
+    </div>
+    <div id="loading" hidden><div class="track"><div id="loading-fill"></div></div><span id="loading-label"></span></div>
+  </div>
+
+  <div id="tutorial" class="screen" hidden>
+    <h2>Como jogar</h2>
+    <dl>
+      <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>andar (ou voar)</dd>
+      <dt>Mouse</dt><dd>olhar e mirar</dd>
+      <dt><kbd>Shift</kbd></dt><dd>correr / turbo no voo</dd>
+      <dt><kbd>Espaço</kbd></dt><dd>pular; duas vezes para voar</dd>
+      <dt><kbd>F</kbd></dt><dd>ligar ou desligar o voo</dd>
+      <dt><kbd>C</kbd></dt><dd>descer no voo</dd>
+      <dt>Clique</dt><dd>soco (o terceiro seguido é mais forte)</dd>
+      <dt><kbd>E</kbd></dt><dd>levantar ou soltar carros e objetos</dd>
+      <dt>Segurar clique</dt><dd>carregar o arremesso; solte para lançar</dd>
+      <dt><kbd>Q</kbd></dt><dd>impacto no chão</dd>
+      <dt><kbd>P</kbd></dt><dd>mostrar ou ocultar o desempenho</dd>
+      <dt><kbd>Esc</kbd></dt><dd>pausa</dd>
+    </dl>
+    <button id="btn-start" class="primary">COMEÇAR</button>
+  </div>
+
+  <div id="pause" class="screen" hidden>
+    <h2>Pausado</h2>
+    <div class="stack">
+      <button id="btn-resume" class="primary">RETOMAR</button>
+      <button id="btn-save">Salvar agora</button>
+      <button id="btn-help">Controles</button>
+      <button id="btn-fullscreen">Tela cheia</button>
+      <label>Gráficos
+        <select class="quality"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select>
+      </label>
+      <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" /></label>
+      <button id="btn-restart">Novo jogo</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

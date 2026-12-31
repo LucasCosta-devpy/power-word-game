@@ -1,0 +1,79 @@
+/** Teclado e mouse convertidos no estado de entrada da simulação. */
+import { emptyInput, type InputState } from '../shared/protocol';
+import type { Vec3 } from '../shared/math';
+
+const DOUBLE_TAP_MS = 300;
+
+export class Input {
+  yaw = Math.PI;
+  pitch = -0.12;
+  sensitivity = 0.0022;
+  enabled = false;
+  private keys = new Set<string>();
+  private attack = false;
+  private edges = emptyInput();
+  private lastSpace = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    window.addEventListener('keydown', (e) => {
+      if (!this.enabled) return;
+      if (['Space', 'Tab'].includes(e.code)) e.preventDefault();
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space') {
+        this.edges.jumpPressed = true;
+        const now = performance.now();
+        if (now - this.lastSpace < DOUBLE_TAP_MS) { this.edges.flyPressed = true; this.lastSpace = 0; }
+        else this.lastSpace = now;
+      }
+      if (e.code === 'KeyF') this.edges.flyPressed = true;
+      if (e.code === 'KeyE') this.edges.grabPressed = true;
+      if (e.code === 'KeyQ') this.edges.slamPressed = true;
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.clear());
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.enabled || e.button !== 0) return;
+      this.attack = true;
+      this.edges.attackPressed = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button !== 0 || !this.attack) return;
+      this.attack = false;
+      this.edges.attackReleased = true;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!this.enabled || document.pointerLockElement !== canvas) return;
+      this.yaw -= e.movementX * this.sensitivity;
+      this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch - e.movementY * this.sensitivity));
+    });
+  }
+
+  clear() {
+    this.keys.clear();
+    this.attack = false;
+    this.edges = emptyInput();
+  }
+
+  private down(...codes: string[]) {
+    return codes.some((c) => this.keys.has(c));
+  }
+
+  /** Lê o estado atual e consome as bordas. */
+  read(aimOrigin: Vec3, aimDir: Vec3): InputState {
+    const state: InputState = {
+      ...this.edges,
+      moveZ: Number(this.down('KeyW', 'ArrowUp')) - Number(this.down('KeyS', 'ArrowDown')),
+      moveX: Number(this.down('KeyD', 'ArrowRight')) - Number(this.down('KeyA', 'ArrowLeft')),
+      up: this.down('Space'),
+      // C em vez de Ctrl: Ctrl+W fecharia a aba do navegador.
+      down: this.down('KeyC'),
+      sprint: this.down('ShiftLeft', 'ShiftRight'),
+      attackHeld: this.attack,
+      aimOrigin: { x: aimOrigin.x, y: aimOrigin.y, z: aimOrigin.z },
+      aimDir: { x: aimDir.x, y: aimDir.y, z: aimDir.z },
+    };
+    this.edges = emptyInput();
+    return state;
+  }
+}
