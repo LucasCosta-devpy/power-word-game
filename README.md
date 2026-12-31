@@ -3,7 +3,9 @@
 Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre países, suba até o espaço, veja a Terra e mergulhe de volta em outro continente.
 
 ![A Terra vista do espaço](docs/screenshots/25-sobre-a-europa.jpg)
-![Praça em Nova Aurora](docs/screenshots/02-praca.jpg)
+![Arranha-céus em Nova Aurora](docs/screenshots/37-arranha-ceus.jpg)
+![Voando em direção a outra cidade](docs/screenshots/38-horizonte.jpg)
+![Parede arrebentada com um soco](docs/screenshots/08-destruicao.jpg)
 ![Golem avançando pela cidade](docs/screenshots/33-golem.jpg)
 ![Quadro de missões](docs/screenshots/32-quadro-de-missoes.jpg)
 
@@ -33,6 +35,8 @@ npm run dev        # abre em http://localhost:5173
 | F | ligar ou desligar o voo |
 | C | descer no voo ou mergulhar do espaço |
 | R | supervelocidade, no chão e no ar |
+| Z | velocidade do voo e da corrida: ×1, ×2, ×3 ou ×5 (também no menu de pausa) |
+| K | vestir ou tirar a capa (também no menu de pausa; a escolha fica guardada) |
 | Clique | soco (o terceiro seguido é mais forte) |
 | E | levantar ou soltar carros, postes, árvores e escombros |
 | Segurar e soltar o clique | carregar e arremessar |
@@ -46,9 +50,12 @@ npm run dev        # abre em http://localhost:5173
 | H | lista de comandos |
 | P / Esc | medidor de desempenho / pausa |
 
+Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
+
 ## O mundo
 
 - O chão é plano, gerado em quarteirões ao redor do herói, sem fim.
+- As cidades têm contorno irregular, centro com arranha-céus escalonados, bairros comercial e residencial e parques. As vizinhas aparecem no horizonte em versão simplificada.
 - Cinco países se repetem em mosaico, cada um com uma cidade e campo ao redor: Brasil, Japão, França, Egito e Estados Unidos. As cidades são fictícias e geradas, não mapas reais.
 - A partir de 520 m de altitude o jogo passa para um globo com contornos simplificados dos continentes. Ao descer, o herói cai na cidade do país mais próximo.
 
@@ -88,7 +95,7 @@ src/ui, input, audio, save
 - Física a até 3 quarteirões do herói, pessoas e animais a até 2. A tela mostra mais longe, com prédios simplificados.
 - Cada parede, vidro e laje é um módulo com colisor e resistência próprios. O que perde apoio até o chão, ou fica acima de um andar com menos de 40% das paredes, desaba.
 - O que foi destruído continua destruído depois que o quarteirão é descarregado.
-- Escombros saem de um pool fixo de 320 corpos. Os distantes são congelados.
+- Escombros saem de um pool fixo de 600 corpos. Os distantes são congelados. Lascas, cacos, vergalhões e as bordas quebradas são só visuais, calculados na tela.
 - Carros no trânsito são cinemáticos e passam a ser dinâmicos quando atingidos ou levantados.
 - Geometria, texturas e som são gerados por código. O jogo não baixa arquivos de mídia.
 - O salvamento vai para o IndexedDB, tem número de versão e é gravado a cada 10 s e ao pausar.
@@ -101,13 +108,15 @@ Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervo
 
 **Limitações conhecidas:**
 
-- Salvamentos da primeira versão não são aceitos.
+- Salvamentos da primeira versão não são aceitos. Os anteriores às novas cidades mantêm fama, avatar e horário, mas perdem a posição e a destruição.
+- As bordas quebradas somem ao recarregar o jogo; o buraco continua.
+- A capa atravessa paredes e objetos.
 - Missões e ameaças em andamento não são salvas.
 - Inimigos andam em linha reta e desviam pouco de prédios; não há busca de caminho.
 - A polícia ataca a pé, sem viaturas.
-- Depois de 320 pedaços, o escombro mais antigo desaparece.
+- Depois de 600 pedaços, o escombro mais antigo desaparece.
 - A câmera desvia de prédios, mas não de escombros.
 - Pedestres não são corpos físicos: podem atravessar carros parados e entulho.
 - Interiores são só o vão da porta e os andares, sem mobília nem escadas.
 - As falas em voz alta dependem de uma voz em português instalada no computador.
-- O desempenho foi medido em uma única máquina (GPU AMD integrada, 1600×900): perto de 60 FPS, com quedas momentâneas para a casa dos 45–55.
+- O desempenho foi medido em uma única máquina (GPU AMD integrada): 60 FPS na qualidade média; cerca de 50 na alta.
