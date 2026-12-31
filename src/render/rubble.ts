@@ -22,6 +22,9 @@ const GLASS = 0xbfe3f2;
 export interface Structure {
   piece(key: number, id: number): { c: ChunkDef; color: number } | null;
   solidAt(key: number, building: number, x: number, y: number, z: number): boolean;
+  /** Fração do prédio ainda de pé. */
+  standing(key: number, building: number): number;
+  footprint(key: number, building: number): { x: number; z: number; w: number; d: number; levels: number; color: number } | null;
 }
 
 interface Bit {
@@ -133,6 +136,11 @@ export class Rubble {
   private teethMesh: THREE.InstancedMesh;
   private dirty = false;
   private static readonly MAX_TEETH = 900;
+  /** Montes que ficam no lugar de um prédio derrubado. */
+  private heap: THREE.InstancedMesh;
+  private heaped = new Set<string>();
+  private cursor = 0;
+  private static readonly MAX_HEAP = 6000;
 
   constructor(scene: THREE.Scene) {
     const stone = new THREE.MeshLambertMaterial({ flatShading: true });
@@ -148,6 +156,39 @@ export class Rubble {
     this.teethMesh.castShadow = false;
     this.teethMesh.receiveShadow = true;
     scene.add(this.teethMesh);
+    this.heap = new THREE.InstancedMesh(jagged(7), stone, Rubble.MAX_HEAP);
+    this.heap.setColorAt(0, new THREE.Color(0xffffff));
+    this.heap.count = 0;
+    this.heap.frustumCulled = false;
+    this.heap.receiveShadow = true;
+    scene.add(this.heap);
+  }
+
+  /** Entulho espalhado sobre o terreno, mais alto no meio. */
+  private pile(at: { x: number; z: number; w: number; d: number; levels: number; color: number }) {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    const tint = new THREE.Color();
+    const height = Math.min(2.6, 0.3 + at.levels * 0.14);
+    for (let i = Math.round(Math.min(110, Math.max(24, (at.w * at.d) / 3))); i > 0; i--) {
+      const [u, v] = [rand(-0.6, 0.6), rand(-0.6, 0.6)];
+      const peak = Math.max(0, 1 - Math.hypot(u, v) * 1.6);
+      const rod = Math.random() < 0.08;
+      pos.set(at.x + u * at.w, rand(0.05, 0.2) + Math.random() * peak * height, at.z + v * at.d);
+      q.setFromEuler(new THREE.Euler(rand(-0.6, 0.6), rand(0, 6.3), rand(-0.6, 0.6)));
+      const s = rand(0.2, 0.95);
+      if (rod) size.set(0.03, rand(0.5, 1.4), 0.03);
+      else size.set(s * rand(0.7, 1.5), s * rand(0.25, 0.7), s * rand(0.7, 1.3));
+      const slot = this.cursor % Rubble.MAX_HEAP;
+      this.cursor++;
+      this.heap.setMatrixAt(slot, m.compose(pos, q, size));
+      this.heap.setColorAt(slot, tint.setHex(rod ? STEEL : pick([CONCRETE, CONCRETE, PLASTER, BRICK, at.color, at.color])));
+    }
+    this.heap.count = Math.min(this.cursor, Rubble.MAX_HEAP);
+    this.heap.instanceMatrix.needsUpdate = true;
+    this.heap.instanceColor!.needsUpdate = true;
   }
 
   /** Reage a peças que acabaram de quebrar. */
@@ -162,6 +203,14 @@ export class Rubble {
       const before = this.teeth.length;
       this.teeth = this.teeth.filter((t) => t.key !== key || Math.abs(t.support.x - c.x) > c.hx + 0.05 || Math.abs(t.support.y - c.y) > c.hy + 0.05 || Math.abs(t.support.z - c.z) > c.hz + 0.05);
       if (this.teeth.length !== before) this.dirty = true;
+    }
+    for (const building of new Set(fresh.map((f) => f.c.building))) {
+      const id = `${key}:${building}`;
+      if (this.heaped.has(id) || world.standing(key, building) > 0.55) continue;
+      const at = world.footprint(key, building);
+      if (!at) continue;
+      this.heaped.add(id);
+      this.pile(at);
     }
     let spent = 0;
     for (const { c, color } of fresh) {

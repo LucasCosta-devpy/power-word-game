@@ -109,7 +109,7 @@ export const THREAT_STRIDE = 8;
 export const THREATS_AT = SHOTS_AT + MAX_SHOTS * SHOT_STRIDE;
 export const SNAPSHOT_LENGTH = THREATS_AT + MAX_THREATS * THREAT_STRIDE;
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export interface SavedCar { type: number; color: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; health: number; exploded: boolean }
 

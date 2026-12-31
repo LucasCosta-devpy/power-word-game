@@ -111,7 +111,7 @@ const districtSpots = (mx: number, mz: number) => {
       if (Object.values(PLACES).some((p) => p.i === i && p.j === j)) continue;
       const d = Math.hypot(i, j);
       if (d >= 2.5) home.push({ i, j });
-      if (d >= 1 && d <= 5.2) work.push({ i, j });
+      if (d >= 1 && d <= 7) work.push({ i, j });
     }
   }
   return { home, work };

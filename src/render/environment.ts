@@ -123,7 +123,7 @@ function groundMaterial() {
       float cityAt(vec2 block, vec2 macro){
         vec2 l = block - macro * ${MACRO.toFixed(1)};
         float a = atan(l.y, l.x + 1e-4);
-        float r = min(${CITY_RADIUS.toFixed(1)}, 7.0 + 1.4 * sin(3.0 * a + macro.x * 1.7 + macro.y * 2.3) + 0.9 * sin(5.0 * a + macro.x * 3.1 - macro.y * 1.3));
+        float r = min(${CITY_RADIUS.toFixed(1)}, 10.0 + 1.8 * sin(3.0 * a + macro.x * 1.7 + macro.y * 2.3) + 1.2 * sin(5.0 * a + macro.x * 3.1 - macro.y * 1.3));
         return step(dot(l, l), r * r);
       }`)
       .replace('#include <color_fragment>', `#include <color_fragment>

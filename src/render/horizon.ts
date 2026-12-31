@@ -9,8 +9,8 @@ import { THEMES } from '../shared/themes';
 import { isCity, layoutBlock, themeOf, type BuildingPlan } from '../shared/worldgen';
 import type { City } from './city';
 
-const MAX_BOXES = 16000;
-const MAX_ROOFS = 5000;
+const MAX_BOXES = 24000;
+const MAX_ROOFS = 8000;
 const MAX_TREES = 9000;
 const GLASS = new THREE.Color(0x66839c);
 

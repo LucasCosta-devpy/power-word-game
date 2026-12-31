@@ -24,7 +24,7 @@ export interface ChunkDef {
   face: number;
 }
 
-export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola';
+export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola' | 'marco' | 'galpao' | 'obra';
 
 /** Trecho vertical com a mesma planta: os recuos dos arranha-céus. */
 export interface Tier { nx: number; nz: number; from: number; to: number }
@@ -46,7 +46,8 @@ export interface BuildingDef extends BuildingPlan {
   first: number; count: number;
 }
 
-export type BlockKind = 'centro' | 'comercial' | 'residencial' | 'praca' | 'parque' | 'hospital' | 'escola' | 'fazenda' | 'mata' | 'campo';
+export type BlockKind = 'centro' | 'comercial' | 'residencial' | 'praca' | 'parque' | 'hospital' | 'escola' | 'fazenda' | 'mata' | 'campo'
+  | 'monumento' | 'estadio' | 'shopping' | 'feira' | 'vila' | 'industria' | 'obra';
 
 export interface PropDef { type: PropType; x: number; z: number; yaw: number }
 export interface ParkedDef { type: CarType; color: number; x: number; z: number; yaw: number }
@@ -85,7 +86,7 @@ export function isCity(i: number, j: number) {
   const lj = localOf(j);
   const [mi, mj] = [macroOf(i), macroOf(j)];
   const a = Math.atan2(lj, li);
-  const r = Math.min(CITY_RADIUS, 7 + 1.4 * Math.sin(3 * a + mi * 1.7 + mj * 2.3) + 0.9 * Math.sin(5 * a + mi * 3.1 - mj * 1.3));
+  const r = Math.min(CITY_RADIUS, 10 + 1.8 * Math.sin(3 * a + mi * 1.7 + mj * 2.3) + 1.2 * Math.sin(5 * a + mi * 3.1 - mj * 1.3));
   return li * li + lj * lj <= r * r;
 }
 
@@ -119,7 +120,7 @@ export function nearbyCities(x: number, z: number) {
 export const SPAWN = { x: blockCenter(0), y: 1.2, z: PITCH - 10, yaw: Math.PI };
 
 /** Praça, parque, escola e hospital, em coordenadas locais da cidade. */
-export const PLACES = { square: { i: 0, j: 0 }, park: { i: -2, j: 1 }, school: { i: -2, j: -2 }, hospital: { i: 2, j: -1 } };
+export const PLACES = { square: { i: 0, j: 0 }, park: { i: -2, j: 1 }, school: { i: -2, j: -2 }, hospital: { i: 2, j: -1 }, landmark: { i: 3, j: 3 }, stadium: { i: -5, j: -3 } };
 
 const blockRng = (seed: number, i: number, j: number, salt: number) => createRng((seed ^ Math.imul(blockKey(i, j), salt)) >>> 0);
 
@@ -135,11 +136,16 @@ function districtOf(seed: number, i: number, j: number): BlockKind {
   if (li === PLACES.park.i && lj === PLACES.park.j) return 'parque';
   if (li === PLACES.hospital.i && lj === PLACES.hospital.j) return 'hospital';
   if (li === PLACES.school.i && lj === PLACES.school.j) return 'escola';
+  if (li === PLACES.landmark.i && lj === PLACES.landmark.j) return 'monumento';
+  if (li === PLACES.stadium.i && lj === PLACES.stadium.j) return 'estadio';
   const d = Math.hypot(li, lj);
-  if (d <= 2.9) return 'centro';
-  // Parques espalhados quebram a malha.
-  if (rng.chance(0.07)) return 'parque';
-  return d <= 5.2 ? 'comercial' : 'residencial';
+  if (d <= 3.4) return 'centro';
+  // Parques, feiras, obras e bairros diferentes quebram a repetição da malha.
+  const roll = rng.next();
+  if (roll < 0.07) return 'parque';
+  if (d <= 7) return roll < 0.13 ? 'shopping' : roll < 0.19 ? 'feira' : roll < 0.25 ? 'obra' : 'comercial';
+  if (d > 8.5 && roll < 0.2) return 'industria';
+  return roll < 0.34 ? 'vila' : 'residencial';
 }
 
 const LOTS = [[-9, -9], [9, -9], [-9, 9], [9, 9]] as const;
@@ -159,6 +165,12 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
   const add = (ox: number, oz: number, nx: number, nz: number, levels: number, style: BuildingStyle, color: number, tiers?: Tier[], span: 1 | 2 = 1) =>
     buildings.push({ x: cx + ox, z: cz + oz, nx, nz, levels, style, color, tiers: tiers ?? [{ nx, nz, from: 0, to: levels }], span });
   const [low, high] = t.levels.high;
+  // Cada prédio puxa a cor da paleta um pouco para o claro ou o escuro.
+  const paint = (palette: number[]) => {
+    const base = rng.pick(palette);
+    const k = rng.range(0.82, 1.14);
+    return [16, 8, 0].reduce((out, shift) => out | (Math.min(255, Math.round(((base >> shift) & 255) * k)) << shift), 0);
+  };
   // Quanto mais perto do marco zero, mais alto.
   const core = 1 - Math.min(1, Math.hypot(localOf(i), localOf(j)) / 3.4);
   const height = (factor = 1) => Math.round((low + (high - low) * Math.min(1, rng.next() * 0.75 + core * 0.55)) * factor);
@@ -171,7 +183,7 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
       tiers[0]!.to = cut;
       tiers.push({ nx: nx - 2, nz: nz - 2, from: cut, to: levels });
     }
-    add(ox, oz, nx, nz, levels, style, rng.pick(t.tower), tiers, 2);
+    add(ox, oz, nx, nz, levels, style, paint(t.tower), tiers, 2);
   };
 
   if (kind === 'centro') {
@@ -180,7 +192,7 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
       // Um gigante sobre um embasamento, afinando em direção ao topo.
       const levels = height(1.2);
       const [a, b] = [rng.int(3, 4), Math.round(levels * rng.range(0.62, 0.75))];
-      add(0, 0, 8, 8, levels, 'torre', rng.pick(t.tower), [{ nx: 8, nz: 8, from: 0, to: a }, { nx: 6, nz: 6, from: a, to: b }, { nx: 4, nz: 4, from: b, to: levels }], 2);
+      add(0, 0, 8, 8, levels, 'torre', paint(t.tower), [{ nx: 8, nz: 8, from: 0, to: a }, { nx: 6, nz: 6, from: a, to: b }, { nx: 4, nz: 4, from: b, to: levels }], 2);
     } else if (roll < 0.52) {
       const along = rng.chance(0.5);
       for (const side of [-1, 1]) tower(along ? side * 9 : 0, along ? 0 : side * 9, along ? 4 : 8, along ? 8 : 4, height());
@@ -188,17 +200,58 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
   } else if (kind === 'comercial') {
     for (const [ox, oz] of LOTS) {
       if (rng.chance(0.09)) tower(ox, oz, 4, 4, rng.int(low - 4, low + 4));
-      else add(ox, oz, 4, 4, rng.int(...t.levels.mid), 'comercio', rng.pick(t.mid));
+      else add(ox, oz, 4, 4, rng.int(...t.levels.mid), 'comercio', paint(t.mid));
     }
   } else if (kind === 'residencial') {
     for (const [ox, oz] of LOTS) {
-      if (rng.chance(0.16)) add(ox, oz, 3, 3, rng.int(3, 5), 'comercio', rng.pick(t.mid));
-      else add(ox, oz, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+      if (rng.chance(0.16)) add(ox, oz, 3, 3, rng.int(3, 5), 'comercio', paint(t.mid));
+      else add(ox, oz, 3, 3, rng.int(1, 2), 'casa', paint(t.house));
     }
+  } else if (kind === 'monumento') landmark(theme, add);
+  else if (kind === 'estadio') {
+    // Arquibancadas em volta do campo.
+    for (const side of [-1, 1]) {
+      add(0, side * 13.5, 10, 2, 4, 'galpao', 0xd7d9dc);
+      add(side * 13.5, 0, 2, 6, 3, 'galpao', paint(t.mid));
+    }
+  } else if (kind === 'shopping') add(0, 0, 10, 8, rng.int(3, 4), 'comercio', paint(t.mid), undefined, 2);
+  else if (kind === 'vila') {
+    // Casinhas coloridas e apertadas.
+    for (const ox of [-10.5, 0, 10.5]) for (const oz of [-10.5, 0, 10.5]) {
+      if (rng.chance(0.88)) add(ox, oz, 2, 2, rng.int(1, 3), 'casa', paint(t.house));
+    }
+  } else if (kind === 'industria') {
+    add(-3, -8, 8, 4, 3, 'galpao', paint([0x9a9288, 0x7f8b92, 0x9a6b52]));
+    add(-3, 8, 8, 4, 3, 'galpao', paint([0x9a9288, 0x7f8b92, 0x9a6b52]));
+    for (const oz of [-8, 8]) add(13, oz, 2, 2, rng.int(12, 18), 'galpao', 0x9b5a45);
+  } else if (kind === 'obra') {
+    // Esqueleto de concreto ainda sem paredes.
+    add(-6, -4, 6, 6, rng.int(6, 14), 'obra', 0xb9b4aa);
   } else if (kind === 'hospital') add(0, 0, 8, 5, 5, 'hospital', 0xf1f4f5);
   else if (kind === 'escola') add(0, -6, 8, 4, 2, 'escola', 0xe0a057);
   else if (kind === 'fazenda') add(-8, -8, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
   return { kind, theme, buildings };
+}
+
+type Add = (ox: number, oz: number, nx: number, nz: number, levels: number, style: BuildingStyle, color: number, tiers?: Tier[], span?: 1 | 2) => void;
+
+/** Recuos empilhados: cada item é [largura em células, andares]. */
+const stack = (steps: [number, number][]): Tier[] => {
+  let at = 0;
+  return steps.map(([n, h]) => ({ nx: n, nz: n, from: at, to: (at += h) }));
+};
+
+/** O marco de cada país, visível de longe. */
+function landmark(theme: number, add: Add) {
+  const build = (color: number, steps: [number, number][], span: 1 | 2 = 2) => {
+    const tiers = stack(steps);
+    add(0, 0, steps[0]![0], steps[0]![0], tiers[tiers.length - 1]!.to, 'marco', color, tiers, span);
+  };
+  if (theme === 0) build(0xf1ede2, [[8, 2], [4, 3], [2, 14]]); // Mirante branco
+  else if (theme === 1) build(0xb8332c, [[8, 2], [4, 2], [6, 1], [4, 2], [6, 1], [4, 2], [6, 1], [2, 4]], 1); // Pagode
+  else if (theme === 2) build(0x6e5b48, [[10, 3], [8, 4], [6, 5], [4, 8], [2, 12]]); // Torre de ferro
+  else if (theme === 3) build(0xd9b36c, [[12, 2], [10, 2], [8, 2], [6, 2], [4, 2], [2, 2]]); // Pirâmide em degraus
+  else build(0x9fb8c9, [[8, 16], [6, 14], [4, 12], [2, 8]]); // Agulha
 }
 
 function addBuilding(block: BlockDef, seed: number, plan: BuildingPlan) {
@@ -223,10 +276,13 @@ function addBuilding(block: BlockDef, seed: number, plan: BuildingPlan) {
         for (let k = 0; k < n; k++) {
           if (hasDoor && level === 0 && face === doorFace && k === Math.floor(n / 2)) continue;
           const corner = k === 0 || k === n - 1;
+          // A obra só tem os pilares dos cantos.
+          if (style === 'obra' && !corner) continue;
           let kind = ChunkKind.Wall;
           if (style === 'torre') kind = corner || (level === 0 && k % 2 === 0) ? ChunkKind.Wall : ChunkKind.Glass;
           else if (style === 'comercio') kind = level === 0 && !corner ? ChunkKind.Glass : ChunkKind.Wall;
           else if (style === 'hospital') kind = !corner && k % 2 === 1 ? ChunkKind.Glass : ChunkKind.Wall;
+          else if (style === 'marco') kind = !corner && level % 3 === 2 ? ChunkKind.Glass : ChunkKind.Wall;
           const thick = kind === ChunkKind.Glass ? 0.15 : 0.4;
           const offset = (k + 0.5) * width - (n * width) / 2;
           if (alongX) {
@@ -305,6 +361,29 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
     animal(AnimalKind.Dog, 5, 5);
     animal(AnimalKind.Cat, -8, -8);
     block.people = 8;
+  } else if (kind === 'monumento') {
+    for (const [x, z] of [[-15, -15], [15, -15], [-15, 15], [15, 15]] as const) prop(tree(), x, z);
+    for (const x of [-9, 9]) prop(PropType.Bench, x, 15.5, Math.PI);
+    block.people = 10;
+  } else if (kind === 'estadio') {
+    for (const [x, z] of [[-15, -15], [15, -15], [-15, 15], [15, 15]] as const) prop(PropType.Lamp, x, z, Math.atan2(-x, -z));
+    block.people = 8;
+  } else if (kind === 'shopping') {
+    for (let x = -12; x <= 12; x += 8) prop(tree(), x, 15.5);
+    block.people = 10;
+  } else if (kind === 'feira') {
+    for (const x of [-10, 0, 10]) for (const z of [-8, 2, 11]) prop(PropType.Cart, x + rng.range(-1, 1), z, rng.range(-0.3, 0.3));
+    for (const x of [-5, 5]) prop(PropType.Bench, x, -13);
+    animal(AnimalKind.Dog, 3, -3);
+    block.people = 18;
+  } else if (kind === 'vila') {
+    animal(AnimalKind.Dog, 5, 5);
+    animal(AnimalKind.Cat, -5, -5);
+    block.people = 6;
+  } else if (kind === 'industria') block.people = 3;
+  else if (kind === 'obra') {
+    for (let k = 0; k < 3; k++) prop(PropType.Hydrant, 8 + rng.range(-3, 3), 8 + rng.range(-5, 5));
+    block.people = 4;
   } else if (kind === 'fazenda') {
     const beast = t.farm === 'cow' ? AnimalKind.Cow : t.farm === 'horse' ? AnimalKind.Horse : AnimalKind.Camel;
     for (let k = 0; k < 5; k++) animal(beast, rng.range(-2, 14), rng.range(-2, 14));

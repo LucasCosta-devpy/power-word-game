@@ -437,7 +437,7 @@ export class Story {
       this.nextEvent = rng.range(90, 170);
       const c = this.cityCenter();
       // Só acontece onde há cidade para ser ameaçada.
-      if (Math.hypot(player.x - c.x, player.z - c.z) > 440) return;
+      if (Math.hypot(player.x - c.x, player.z - c.z) > 600) return;
       const roll = rng.next();
       const kind: EventKind = roll < 0.35 ? 'gangue' : roll < 0.72 ? 'vilao' : roll < 0.87 ? 'monstro' : 'invasao';
       const gang = kind === 'gangue';

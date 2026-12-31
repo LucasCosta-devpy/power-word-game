@@ -203,7 +203,7 @@ export class Effects {
     this.dome.position.set(b.x, 0, b.z);
     this.dome.scale.set(radius, radius * 0.75, radius);
     this.dome.material.color.setHex(b.form === FormId.Umbra ? 0x6a2bd0 : color);
-    this.dome.material.opacity = Math.max(0, 0.75 - b.time * 0.42);
+    this.dome.material.opacity = Math.max(0, 0.42 - b.time * 0.25);
     if (b.time < 1.6) {
       for (let i = 0; i < 16; i++) {
         const a = Math.random() * Math.PI * 2;

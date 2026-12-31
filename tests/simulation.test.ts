@@ -1,9 +1,9 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseSave } from '../src/save/storage';
-import { DEBRIS_MAX, PITCH, PLAYER_FEET, SPACE_ALT, blockCenter, blockKey } from '../src/shared/constants';
+import { DEBRIS_MAX, MACRO, PITCH, PLAYER_FEET, SPACE_ALT, blockCenter, blockKey } from '../src/shared/constants';
 import { H, PedState, PlayerMode, SNAPSHOT_LENGTH, emptyInput, type InputState } from '../src/shared/protocol';
-import { ChunkKind, SPAWN, generateBlock, segment, themeOf, type BuildingDef } from '../src/shared/worldgen';
+import { ChunkKind, SPAWN, generateBlock, isCity, segment, themeOf, type BuildingDef } from '../src/shared/worldgen';
 import { chunkId } from '../src/sim/destruction';
 import { Simulation } from '../src/sim/simulation';
 
@@ -45,10 +45,24 @@ describe('geração do mundo', () => {
   });
 
   it('tem países diferentes lado a lado, com campo entre as cidades', () => {
-    expect(new Set([themeOf(0, 0), themeOf(18, 0), themeOf(0, 18), themeOf(-18, 0)]).size).toBe(4);
+    expect(new Set([themeOf(0, 0), themeOf(24, 0), themeOf(0, 24), themeOf(-24, 0)]).size).toBe(4);
     expect(generateBlock(SEED, 0, -1).city).toBe(true);
-    expect(generateBlock(SEED, 9, 4).city).toBe(false);
-    expect(generateBlock(SEED, 9, 4).buildings.length).toBeLessThan(2);
+    expect(generateBlock(SEED, 14, 8).city).toBe(false);
+    expect(generateBlock(SEED, 14, 8).buildings.length).toBeLessThan(2);
+  });
+
+  it('cada país tem um marco e a cidade mistura vários tipos de quarteirão', () => {
+    const marks = new Set<string>();
+    for (let m = 0; m < 5; m++) {
+      const block = generateBlock(SEED, m * MACRO + 3, 3);
+      expect(block.kind).toBe('monumento');
+      expect(block.buildings[0]!.style).toBe('marco');
+      marks.add(JSON.stringify(block.buildings[0]!.tiers));
+    }
+    expect(marks.size).toBe(5);
+    const kinds = new Set<string>();
+    for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) if (isCity(i, j)) kinds.add(generateBlock(SEED, i, j).kind);
+    for (const k of ['centro', 'comercial', 'residencial', 'estadio', 'shopping', 'feira', 'vila', 'industria', 'obra']) expect(kinds, k).toContain(k);
   });
 
   it('funciona muito longe da origem', () => {
@@ -67,11 +81,11 @@ describe('carregamento por região', () => {
     const sim = await create();
     expect(sim.blocks.size).toBe(49);
     const start = blockKey(0, 0);
-    sim.player.teleport({ x: blockCenter(18), y: 60, z: blockCenter(0) });
+    sim.player.teleport({ x: blockCenter(28), y: 60, z: blockCenter(0) });
     sim.player.mode = PlayerMode.Flying;
     run(sim, 120);
     expect(sim.blocks.has(start)).toBe(false);
-    expect(sim.blocks.has(blockKey(18, 0))).toBe(true);
+    expect(sim.blocks.has(blockKey(28, 0))).toBe(true);
     expect(sim.blocks.size).toBeLessThanOrEqual(81);
     expect(sim.vehicles.list.length).toBeGreaterThan(5);
     expect(sim.pedestrians.list.length).toBeGreaterThan(20);

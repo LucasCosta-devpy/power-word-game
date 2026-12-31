@@ -127,7 +127,10 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod:
     const roof = c.level === tier.to - 1;
     const summit = c.level === b.levels - 1;
     // Na França os prédios médios também têm telhado inclinado, de ardósia.
-    const house = roof && (b.style === 'casa' || (b.style === 'comercio' && THEMES[def.theme]!.country === 'França'));
+    const country = THEMES[def.theme]!.country;
+    // Os beirais do pagode usam o mesmo telhado inclinado.
+    const eaves = b.style === 'marco' && country === 'Japão' && tier.nx === 6;
+    const house = roof && (eaves || b.style === 'casa' || (b.style === 'comercio' && country === 'França'));
     return {
       yaw: 0, stretch: 1,
       lod: slabModule({
@@ -144,13 +147,18 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod:
   const country = THEMES[def.theme]!.country;
   const shutters = () => MODULES.home[Math.floor(hash(b.seed * 3) * 3) * 2 + (r > 0.7 ? 1 : 0)]!;
   let lod: Lod;
-  if (b.span === 2 && b.style === 'torre') {
-    // Três fachadas de arranha-céu: pele de vidro, vidro com pilares ou janelas.
-    const look = b.seed % 3;
+  if (b.style === 'obra' || b.style === 'galpao') lod = b.style === 'galpao' && c.level > 0 && r > 0.6 ? MODULES.strip[0]! : MODULES.plaster[0]!;
+  else if (b.style === 'marco') {
+    // Vidro nas faixas de vidro; o resto conforme o país.
+    lod = c.kind === ChunkKind.Glass ? pick(MODULES.curtain) : country === 'Japão' ? shutters() : country === 'França' || country === 'Estados Unidos' ? pick(MODULES.pier) : MODULES.plaster[0]!;
+  } else if (b.span === 2 && b.style === 'torre') {
+    // Cinco fachadas de arranha-céu: pele de vidro, vidro com pilares, janelas, faixas e tijolo.
+    const look = b.seed % 5;
     const along = c.face < 2 ? c.x - b.x : c.z - b.z;
     const edge = (c.face < 2 ? tier.nx : tier.nz) * CELL / 2;
     const outer = Math.abs(along + (part ? 1 : -1) * CELL / 2) > edge - CELL;
-    lod = look === 1 && outer ? pick(MODULES.pier) : look === 2 && c.kind === ChunkKind.Wall ? MODULES.plaster[0]! : pick(MODULES.curtain);
+    lod = look === 1 && outer ? pick(MODULES.pier) : look === 2 && c.kind === ChunkKind.Wall ? MODULES.plaster[0]!
+      : look === 3 ? MODULES.strip[0]! : look === 4 && c.kind === ChunkKind.Wall ? MODULES.brick[b.seed % 2]! : pick(MODULES.curtain);
   } else if (country === 'Egito' && b.style !== 'hospital' && (b.style !== 'comercio' || c.level > 0)) {
     // Fachadas de reboco, com janelas pequenas, no lugar das cortinas de vidro.
     lod = c.kind === ChunkKind.Glass || r > 0.45 ? MODULES.desert[b.seed % 2 === 0 && c.level > 0 && r > 0.85 ? 1 : 0]! : MODULES.plaster[0]!;
@@ -353,6 +361,12 @@ export class City {
     const def = this.blocks.get(key)?.def;
     const c = def?.chunks[id];
     return c ? { c, color: def!.buildings[c.building]!.color } : null;
+  }
+
+  /** Onde o prédio fica no chão. */
+  footprint(key: number, building: number) {
+    const b = this.blocks.get(key)?.def.buildings[building];
+    return b ? { x: b.x, z: b.z, w: b.nx * CELL, d: b.nz * CELL, levels: b.levels, color: b.color } : null;
   }
 
   /** Há uma peça de pé deste prédio no ponto? */

@@ -108,6 +108,18 @@ export function groundKit(def: BlockDef): Kit {
   }
 
   const inner = (color: number, kind: number = K.concrete) => flat(-ring, ring, -ring, ring, color, kind);
+  // Mobiliário miúdo de calçada: tampas de bueiro, lixeiras e floreiras.
+  for (let i = 0; i < 3; i++) disc(rng.pick([-1, 1]) * (OUT - 3), rng.range(-12, 12), 0.45, 0x35373d, K.metal, 0.02);
+  for (let i = 0; i < 4; i++) {
+    const [along, side] = [rng.range(-ring, ring), rng.pick([-1, 1]) * (IN - 0.7)];
+    const [x, z] = rng.chance(0.5) ? [along, side] : [side, along];
+    if (i % 2) {
+      k.box(x, 0.45, z, 0.45, 0.9, 0.45, rng.pick([0x2f6b4f, 0x3a5f8a, 0x6a6e74]), K.metal + FIXED);
+    } else {
+      k.box(x, 0.2, z, 1.2, 0.4, 0.5, 0xb8b2a6, K.concrete + FIXED);
+      flowers(x, z, 3, 0.35);
+    }
+  }
   if (def.kind === 'praca') {
     inner(0xd9cbab);
     disc(0, 0, 7.5, 0xc2a87f, K.concrete, 0.01);
@@ -136,6 +148,31 @@ export function groundKit(def: BlockDef): Kit {
     for (let i = 0; i < 16; i++) bush(rng.range(-2.6, 2.6), rng.range(-13, 13), rng.range(0.25, 0.55), dry ? 0x8a9a4a : rng.pick([0x4f8a45, 0x67a34e]));
     for (let i = 0; i < 6; i++) flowers(rng.range(-14, 14), rng.pick([-14, 14]), 5, 0.8);
     tufts(35, ring - 1);
+  } else if (def.kind === 'estadio') {
+    inner(0x4f9a45, K.plaster);
+    for (let x = -9; x <= 9; x += 3) decal(x, 0, 1.5, 17, 0x45893c, K.plaster, 0.016);
+    for (const z of [-8.5, 8.5]) decal(0, z, 19, 0.14, PAINT, K.plain, 0.022);
+    for (const x of [-9.5, 0, 9.5]) decal(x, 0, 0.14, 17, PAINT, K.plain, 0.023);
+    k.add(new THREE.RingGeometry(2.3, 2.45, 28).rotateX(-Math.PI / 2).translate(0, 0.025, 0), PAINT, K.plain + FIXED);
+  } else if (def.kind === 'monumento') {
+    inner(dry ? 0xd8bd83 : 0xcfc6b2);
+    disc(0, 0, ring - 1, 0xbdb29a, K.concrete, 0.012);
+    for (let i = -12; i <= 12; i += 6) for (const s of [-1, 1]) flowers(i, s * (ring - 1.2), 4, 0.7);
+  } else if (def.kind === 'feira') {
+    inner(0xbcae92);
+    for (const x of [-10, 0, 10]) for (const z of [-8, 2, 11]) decal(x, z, 4.5, 3, rng.pick([0xd85a4a, 0x3f8fb0, 0xe0a23c, 0x6a9a4a]), K.plain, 0.016);
+  } else if (def.kind === 'vila') {
+    inner(0xab9a82);
+    for (const t of [-5.25, 5.25]) {
+      decal(t, 0, 1.8, ring * 2, 0x8f8272, K.concrete);
+      decal(0, t, ring * 2, 1.8, 0x8f8272, K.concrete, 0.018);
+    }
+  } else if (def.kind === 'industria' || def.kind === 'obra') {
+    inner(def.kind === 'obra' ? 0x9a7b56 : 0x77777a);
+    for (let i = 0; i < 14; i++) {
+      const [x, z] = [rng.range(6, ring - 1), rng.range(-ring + 2, ring - 2)];
+      k.box(x, 0.35, z, rng.range(0.6, 1.6), 0.7, rng.range(0.6, 1.4), rng.pick([0xb5623c, 0x8a8f94, 0xc9a23a, 0x4f6f8a]), K.metal + FIXED);
+    }
   } else if (def.kind === 'escola') {
     inner(0xc9a27c);
     decal(0, 8, 20, 11, 0xb8603f, K.concrete);
@@ -149,7 +186,7 @@ export function groundKit(def: BlockDef): Kit {
     decal(0, 11, 5, 1.4, 0xd8362f, K.plain, 0.022);
     for (let x = -12; x <= 12; x += 4) decal(x, -12, 0.12, 4.4, PAINT);
   } else {
-    inner(def.kind === 'centro' ? 0x9d9a95 : 0xb0a99b);
+    inner(def.kind === 'centro' ? 0x9d9a95 : def.kind === 'shopping' ? 0xcbc7bd : 0xb0a99b);
     for (let x = -ring + 2; x < ring; x += 4) {
       decal(x, 0, 2, 2, def.kind === 'centro' ? 0x8b8883 : 0xc4bba9, K.concrete);
       decal(0, x, 2, 2, def.kind === 'centro' ? 0x8b8883 : 0xc4bba9, K.concrete);
