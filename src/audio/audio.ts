@@ -48,11 +48,24 @@ export class Sfx {
   private nextChat = 0;
   private nextScream = 0;
   private nextSpeech = 0;
-  /** Falas em voz alta com a voz do sistema, quando houver uma em português. */
-  speech = true;
+  /** Chaves do menu: desligado não sintetiza nada. */
+  private enabled = true;
+  private voices = false;
+  private ambient = false;
+
+  /** Liga ou desliga o som todo, as vozes e o som da rua. */
+  configure(o: { sound: boolean; voices: boolean; ambient: boolean }) {
+    this.enabled = o.sound;
+    this.voices = o.voices;
+    this.ambient = o.ambient;
+    if (!o.voices) window.speechSynthesis?.cancel();
+    if (!o.ambient) this.stopEngines();
+    if (!o.sound) this.suspend();
+  }
 
   /** Precisa ser chamado a partir de um clique do usuário. */
   start() {
+    if (!this.enabled) return;
     if (this.ctx) { void this.ctx.resume(); return; }
     const ctx = new AudioContext();
     this.ctx = ctx;
@@ -95,7 +108,12 @@ export class Sfx {
       osc.start();
     }
 
-    for (let i = 0; i < ENGINES; i++) {
+  }
+
+  /** Os osciladores dos motores só existem com o som da rua ligado. */
+  private startEngines() {
+    const ctx = this.ctx!;
+    for (let i = this.engines.length; i < ENGINES; i++) {
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       const sub = ctx.createOscillator();
@@ -115,15 +133,24 @@ export class Sfx {
     }
   }
 
+  private stopEngines() {
+    for (const e of this.engines) {
+      e.osc.stop();
+      e.sub.stop();
+      e.pan.disconnect();
+    }
+    this.engines = [];
+  }
+
   setVolume(v: number) {
     this.volume = v;
     if (this.ctx) this.master.gain.value = v;
-    if (v === 0) speechSynthesis?.cancel();
+    if (v === 0) window.speechSynthesis?.cancel();
   }
 
   suspend() {
     void this.ctx?.suspend();
-    speechSynthesis?.cancel();
+    window.speechSynthesis?.cancel();
   }
 
   /** Volume e lado de um som no mundo, do ponto de vista da câmera. */
@@ -222,6 +249,7 @@ export class Sfx {
   }
 
   play(kind: FxKind, x: number, y: number, z: number) {
+    if (!this.enabled) return;
     if (kind === 'siren' || kind === 'roar') {
       // Alarmes da cidade se ouvem de longe.
       if (this.ctx && this.throttle(kind, 2)) {
@@ -231,7 +259,7 @@ export class Sfx {
       return;
     }
     if (kind === 'cheer' || kind === 'scream') {
-      if (this.ctx && this.throttle(kind, 1.5)) {
+      if (this.voices && this.ctx && this.throttle(kind, 1.5)) {
         const at = this.place(x, y, z, 30);
         if (at.gain > 0.03) this.uproar(kind, at.gain, at.pan);
       }
@@ -246,7 +274,7 @@ export class Sfx {
   }
 
   animal(kind: SoundKind, x: number, y: number, z: number) {
-    if (!this.ctx || !this.throttle(kind, kind === 'flutter' ? 0.4 : 0.25)) return;
+    if (!this.enabled || !this.ambient || !this.ctx || !this.throttle(kind, kind === 'flutter' ? 0.4 : 0.25)) return;
     const { gain, pan } = this.place(x, y, z, 12);
     if (gain < 0.03) return;
     const t = (o: Omit<Parameters<Sfx['tone']>[0], 'pan'>) => this.tone({ ...o, gain: o.gain * gain, pan });
@@ -265,11 +293,11 @@ export class Sfx {
 
   /** Fala de um pedestre: balbucio posicionado e, de perto, a frase falada. */
   say(text: string, voice: number, x: number, z: number) {
-    if (!this.ctx) return;
+    if (!this.enabled || !this.voices || !this.ctx) return;
     const { gain, pan, distance } = this.place(x, 1.6, z, 8);
     if (gain < 0.05) return;
     const pitch = voice % 2 ? 190 + (voice % 50) : 105 + (voice % 40);
-    const spoken = this.speech && distance < 11 && this.speakAloud(text, voice, gain);
+    const spoken = distance < 11 && this.speakAloud(text, voice, gain);
     if (spoken || !this.throttle(`say${voice}`, 0.6)) return;
     const syllables = Math.min(9, Math.max(3, Math.round(text.length / 4)));
     for (let i = 0; i < syllables; i++) {
@@ -342,7 +370,7 @@ export class Sfx {
   /** Atualiza o ambiente e os motores a partir do estado atual do mundo. */
   update(s: Float32Array, listener: Listener, scene: { city: boolean; people: number; panic: number }) {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    if (!this.enabled || !ctx || ctx.state !== 'running') return;
     this.listener = listener;
     const now = ctx.currentTime;
     const speed = Math.hypot(s[H.vx]!, s[H.vy]!, s[H.vz]!);
@@ -352,11 +380,11 @@ export class Sfx {
     this.wind.gain.gain.setTargetAtTime(Math.min(0.45, Math.max(0, speed - 14) / 90), now, 0.15);
     this.wind.filter.frequency.setTargetAtTime(300 + speed * 18, now, 0.1);
 
-    if (now > this.nextBird) {
+    if (this.ambient && now > this.nextBird) {
       this.nextBird = now + (scene.city ? 4 : 1.4) + Math.random() * 4;
       this.chirp(Math.random() * 1.6 - 0.8, 0.04 * ground);
     }
-    if (scene.city && ground > 0.15) {
+    if (this.ambient && scene.city && ground > 0.15) {
       // Carros passando ao longe: um motor que chega agudo e se vai grave.
       if (now > this.nextPass) {
         this.nextPass = now + 0.5 + Math.random() * 1.4;
@@ -372,18 +400,20 @@ export class Sfx {
       }
     }
     // Conversa em volta: quanto mais gente, mais vozes.
-    if (scene.people && now > this.nextChat) {
+    if (this.voices && scene.people && now > this.nextChat) {
       this.nextChat = now + 0.25 + (2.2 / (1 + scene.people * 0.35)) * Math.random();
       const low = Math.random() < 0.5;
       this.voice(low ? 100 + Math.random() * 50 : 180 + Math.random() * 80, 2 + Math.floor(Math.random() * 5), (0.08 + Math.random() * 0.1) * ground, Math.random() * 1.6 - 0.8);
     }
-    if (scene.panic && now > this.nextScream) {
+    if (this.voices && scene.panic && now > this.nextScream) {
       this.nextScream = now + 0.15 + (1.6 / scene.panic) * Math.random();
       this.scream((0.12 + Math.random() * 0.2) * ground, Math.random() * 1.6 - 0.8);
     }
 
     this.laser.gain.setTargetAtTime(s[H.beam] === 1 ? 0.22 : 0, now, 0.03);
 
+    if (!this.ambient) return;
+    this.startEngines();
     // Os motores disponíveis vão para os carros em movimento mais próximos.
     const nearest: { type: number; speed: number; gain: number; pan: number; uid: number }[] = [];
     for (let i = 0; i < MAX_CARS; i++) {

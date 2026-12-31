@@ -24,7 +24,10 @@ const hud = new Hud();
 const settings = {
   quality: (localStorage.getItem('quality') as Quality | null) ?? 'medium',
   volume: Number(localStorage.getItem('volume') ?? 0.6),
-  speech: localStorage.getItem('speech') !== 'off',
+  // Vozes e rua começam desligadas: quem quiser liga no menu de pausa.
+  sound: localStorage.getItem('sound') !== 'off',
+  voices: localStorage.getItem('voices') === 'on',
+  ambient: localStorage.getItem('ambient') === 'on',
 };
 
 let worker: Worker;
@@ -174,9 +177,9 @@ function resume() {
   hud.show(true);
   playing = true;
   input.enabled = true;
+  sfx.configure(settings);
   sfx.start();
   sfx.setVolume(settings.volume);
-  sfx.speech = settings.speech;
   send({ t: 'pause', paused: false });
   void lockPointer(canvas);
 }
@@ -195,6 +198,7 @@ function pause() {
 }
 
 async function start(save: SaveData | null) {
+  sfx.configure(settings);
   sfx.start();
   try {
     await load(save);
@@ -328,12 +332,15 @@ function bindSettings() {
     localStorage.setItem('volume', volume.value);
     sfx.setVolume(settings.volume);
   });
-  const speech = $<HTMLInputElement>('speech');
-  speech.checked = settings.speech;
-  speech.addEventListener('change', () => {
-    settings.speech = sfx.speech = speech.checked;
-    localStorage.setItem('speech', speech.checked ? 'on' : 'off');
-  });
+  for (const key of ['sound', 'voices', 'ambient'] as const) {
+    const box = $<HTMLInputElement>(key);
+    box.checked = settings[key];
+    box.addEventListener('change', () => {
+      settings[key] = box.checked;
+      localStorage.setItem(key, box.checked ? 'on' : 'off');
+      sfx.configure(settings);
+    });
+  }
 }
 
 const toggleFullscreen = () => {
@@ -403,6 +410,13 @@ async function boot() {
     if (e.code === 'KeyP') hud.togglePerf();
     if (e.code === 'KeyZ' && playing) changeSpeed();
     if (e.code === 'KeyK' && playing) toggleCape();
+    // J cala tudo na hora, sem abrir o menu.
+    if (e.code === 'KeyJ' && playing) {
+      const box = $<HTMLInputElement>('sound');
+      box.click();
+      if (box.checked) sfx.start();
+      hud.toast(box.checked ? 'Som ligado' : 'Som desligado');
+    }
     if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
     if (e.code === 'KeyT' && playing) {
       $('avatars').hidden = !$('avatars').hidden;

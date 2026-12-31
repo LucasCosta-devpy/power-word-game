@@ -32,6 +32,7 @@
       <p><kbd>Espaço</kbd> pular; 2× voar · <kbd>F</kbd> voo · <kbd>C</kbd> descer</p>
       <p><kbd>R</kbd> supervelocidade · <kbd>Z</kbd> muda a velocidade (×1 a ×5)</p>
       <p><kbd>K</kbd> coloca ou tira a capa</p>
+      <p><kbd>J</kbd> liga ou desliga o som</p>
       <h4>Poderes</h4>
       <p><kbd>Clique</kbd> soco · <kbd>Q</kbd> impacto no chão</p>
       <p><kbd>E</kbd> levantar ou soltar · segurar clique arremessa</p>
@@ -97,6 +98,7 @@
       <dt><kbd>R</kbd></dt><dd>supervelocidade, no chão e no ar</dd>
       <dt><kbd>Z</kbd></dt><dd>aumentar a velocidade do voo e da corrida</dd>
       <dt><kbd>K</kbd></dt><dd>colocar ou tirar a capa</dd>
+      <dt><kbd>J</kbd></dt><dd>ligar ou desligar o som (vozes e trânsito ficam no menu de pausa)</dd>
       <dt><kbd>V</kbd> / botão direito</dt><dd>poder principal do avatar</dd>
       <dt><kbd>G</kbd></dt><dd>poder especial do avatar</dd>
       <dt><kbd>B</kbd></dt><dd>poder supremo, que arrasa um bairro inteiro</dd>
@@ -124,8 +126,10 @@
       <label>Gráficos
         <select class="quality"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select>
       </label>
+      <label>Som <input id="sound" type="checkbox" /></label>
       <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" /></label>
-      <label>Vozes faladas <input id="speech" type="checkbox" /></label>
+      <label>Vozes e gritaria <input id="voices" type="checkbox" /></label>
+      <label>Trânsito e bichos <input id="ambient" type="checkbox" /></label>
       <button id="btn-restart">Novo jogo</button>
     </div>
   </div>
