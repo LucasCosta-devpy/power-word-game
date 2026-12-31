@@ -92,6 +92,15 @@ export function propKit(type: PropType): Kit {
       for (let i = 0; i < 8; i++) blob(k, -0.65 + (i % 4) * 0.24, 1.27, i < 4 ? -0.17 : 0.17, 0.11, [0xf2b33d, 0xd9542f, 0x7fb83e, 0xf7e27a][i % 4]!, K.plain + F);
       break;
     }
+    case PropType.Stop: {
+      for (const x of [-1.3, 1.3]) k.box(x, 1.2, -0.3, 0.1, 2.4, 0.1, STEEL, K.metal + F);
+      k.box(0, 2.45, 0.1, 3, 0.1, 1.3, 0x2f6fb0, K.paint + F);
+      k.box(0, 1.35, -0.33, 2.6, 1.5, 0.05, 0x7fb4d0, K.darkGlass + F);
+      k.box(0, 0.5, -0.1, 2.2, 0.08, 0.35, 0xb47a45, K.plaster + F);
+      k.box(1.6, 1.4, 0.55, 0.08, 2.8, 0.08, DARK, K.metal + F);
+      k.box(1.6, 2.7, 0.55, 0.08, 0.6, 0.55, 0xf2c94c, K.paint + F);
+      break;
+    }
     case PropType.Hydrant: {
       cyl(k, 0, 0.35, 0, 0.16, 0.19, 0.6, 0xd8362f, K.paint + F, 10);
       blob(k, 0, 0.68, 0, 0.17, 0xd8362f, K.paint + F);

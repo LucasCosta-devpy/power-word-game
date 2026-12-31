@@ -98,7 +98,7 @@ export class Hud {
     this.flight.classList.toggle('on', mode === PlayerMode.Flying);
     this.strength.classList.toggle('on', s[H.holding] === 1 || s[H.punch]! > 0.1 || mode === PlayerMode.Slam);
     const hint = s[H.hint]! as Hint;
-    const text = hint === Hint.Grab ? '<kbd>E</kbd> levantar' : hint === Hint.Throw ? 'Segure e solte o <kbd>clique</kbd> para arremessar · <kbd>E</kbd> soltar' : '';
+    const text = hint === Hint.Grab ? '<kbd>E</kbd> agarrar' : hint === Hint.Throw ? 'Segure e solte o <kbd>clique</kbd> para arremessar · <kbd>E</kbd> soltar' : '';
     if (this.hint.innerHTML !== text) this.hint.innerHTML = text;
     const charge = s[H.charge]!;
     this.charge.hidden = charge <= 0;

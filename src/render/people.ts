@@ -97,6 +97,9 @@ export class People {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3();
   private looks = new Map<number, Look>();
+  /** Braços e pernas soltos, voando. */
+  private limbs: { pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: number; life: number; arm: boolean; color: number; skin: number }[] = [];
+  private lost = new Map<number, number>();
 
   constructor(scene: THREE.Scene, private seed: number) {
     const material = kitMaterial({ local: true, rim: 0.22 });
@@ -118,6 +121,32 @@ export class People {
   height(i: number, s: Float32Array) {
     const at = PEDS_AT + i * PED_STRIDE;
     return this.look(s[at + 6]!).scale * (s[at + 5] === PedState.Sit ? 1.75 : 2.1);
+  }
+
+  /** Membros arrancados caem, quicam e somem depois de um tempo. */
+  private fly(dt: number) {
+    const { k, rig } = this;
+    this.limbs = this.limbs.filter((l) => (l.life -= dt) > 0).slice(-24);
+    for (const l of this.limbs) {
+      l.vel.y -= 18 * dt;
+      l.pos.addScaledVector(l.vel, dt);
+      if (l.pos.y < 0.12) {
+        l.pos.y = 0.12;
+        l.vel.set(l.vel.x * 0.6, Math.abs(l.vel.y) > 2 ? -l.vel.y * 0.25 : 0, l.vel.z * 0.6);
+        l.spin *= 0.6;
+        l.rot.x = -Math.PI / 2;
+      } else l.rot.x += l.spin * dt;
+      this.base.compose(l.pos, this.q.setFromEuler(l.rot), this.s.set(1, 1, 1));
+      rig.from(this.base);
+      if (l.arm) {
+        k.sleeve.add(rig.m, l.color);
+        k.forearm.add(rig.m, l.skin);
+      } else {
+        k.thigh.add(rig.m, l.color);
+        rig.move(0, -0.42, 0);
+        k.shin.add(rig.m, l.color);
+      }
+    }
   }
 
   update(s: Float32Array, camera: THREE.Vector3, time: number, dt: number, forward: THREE.Vector3) {
@@ -211,6 +240,19 @@ export class People {
         arm[1] = -0.9 - (1 - hit) * 0.6;
         elbow[0] = elbow[1] = -0.5;
         y -= 0.1;
+      } else if (state === PedState.Held || state === PedState.Falling) {
+        // Debatendo braços e pernas no ar.
+        const k2 = t * 11;
+        arm[0] = -2.2 + Math.sin(k2) * 0.9;
+        arm[1] = -2.2 + Math.sin(k2 + 2) * 0.9;
+        flare[0] = flare[1] = 0.45;
+        elbow[0] = elbow[1] = -0.6;
+        thigh[0] = -0.4 + Math.sin(k2 * 0.8) * 0.6;
+        thigh[1] = -0.4 - Math.sin(k2 * 0.8) * 0.6;
+        shin[0] = shin[1] = 0.8;
+      } else if (state === PedState.Dead) {
+        flare[0] = 0.9;
+        flare[1] = 0.6;
       } else if (state === PedState.Vendor) {
         arm[0] = -0.3;
         elbow[0] = -1.1;
@@ -254,7 +296,8 @@ export class People {
         }
       }
 
-      const down = state === PedState.Down;
+      const down = state === PedState.Down || state === PedState.Dead;
+      const lost = s[at + 9]!;
       this.q.setFromEuler(this.e.set(down ? -Math.PI / 2 : lean, yaw, 0));
       this.base.compose(this.p.set(x, s[at + 2]! + (down ? 0.17 : y * look.scale), z), this.q, this.s.set(look.scale * look.width, look.scale, look.scale * look.width));
       const shirt = uniform ? uniform[0] : look.shirt;
@@ -278,13 +321,27 @@ export class People {
         else if (look.cap) k.hat.add(rig.m, CAPS[(uid * 3) % CAPS.length]!);
       }
 
+      if (lost && this.lost.get(uid) !== lost) {
+        this.lost.set(uid, lost);
+        for (let bit = 0; bit < 4; bit++) {
+          if (!(lost & (1 << bit))) continue;
+          this.limbs.push({
+            pos: new THREE.Vector3(x, s[at + 2]! + (bit < 2 ? 1.3 : 0.7), z), rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, 0), spin: 4 + Math.random() * 6,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 7, 3 + Math.random() * 4, (Math.random() - 0.5) * 7), life: 20, arm: bit < 2, color: bit < 2 ? shirt : pants, skin,
+          });
+        }
+      }
+
       for (const side of [0, 1]) {
         const sx = side ? 1 : -1;
-        rig.from(this.base).move(sx * 0.098, 0.87, 0).rx(thigh[side]!);
-        k.thigh.add(rig.m, skirted ? look.skin : pants);
-        rig.move(0, -0.42, 0).rx(shin[side]!);
-        k.shin.add(rig.m, skirted ? look.skin : pants);
-        k.shoe.add(rig.m, look.shoes);
+        if (!(lost & (4 << side))) {
+          rig.from(this.base).move(sx * 0.098, 0.87, 0).rx(thigh[side]!);
+          k.thigh.add(rig.m, skirted ? look.skin : pants);
+          rig.move(0, -0.42, 0).rx(shin[side]!);
+          k.shin.add(rig.m, skirted ? look.skin : pants);
+          k.shoe.add(rig.m, look.shoes);
+        }
+        if (lost & (1 << side)) continue;
         rig.from(this.base).move(sx * (female ? 0.23 : 0.27), 1.43, 0).rz(sx * spread[side]!).rx(arm[side]!);
         k.sleeve.add(rig.m, shirt);
         rig.move(0, -0.27, 0).rz(sx * flare[side]!).rx(elbow[side]!).move(0, 0.27, 0);
@@ -293,6 +350,7 @@ export class People {
         if (side === 0 && look.cane && state === PedState.Walk) k.cane.add(rig.m);
       }
     }
+    this.fly(dt);
     for (const batch of Object.values(k)) batch.end();
   }
 }

@@ -15,6 +15,7 @@ export const PROP_BODY: Record<PropType, { x: number; y: number; z: number; dens
   [PropType.Bench]: { x: 1, y: 0.45, z: 0.35, density: 180 },
   [PropType.Cart]: { x: 0.9, y: 0.7, z: 0.55, density: 120 },
   [PropType.Hydrant]: { x: 0.2, y: 0.4, z: 0.2, density: 600 },
+  [PropType.Stop]: { x: 1.4, y: 1.25, z: 0.3, density: 140 },
 };
 
 /** Id global de um objeto ainda fixo: quarteirão e índice. */

@@ -65,6 +65,9 @@ scope.onmessage = async (e) => {
       case 'inspect':
         sim?.inspect(msg.target, msg.slot);
         break;
+      case 'violence':
+        if (sim) sim.pedestrians.violence = msg.on;
+        break;
       case 'form':
         sim?.player.transform(msg.id);
         break;

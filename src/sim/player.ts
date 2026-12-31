@@ -4,14 +4,16 @@ import { FORMS, FormId, type Form } from '../shared/forms';
 import { CEILING, PLAYER_FEET, PLAYER_HALF_HEIGHT, PLAYER_RADIUS } from '../shared/constants';
 import { add, clamp, distance, length, lerp, normalize, scale, sub, yawQuat, lerpAngle, type Quat, type Vec3 } from '../shared/math';
 import { Hint, PlayerMode, type InputState } from '../shared/protocol';
+import type { Pedestrians } from './pedestrians';
 import { GROUPS, queryBall, type SimContext } from './context';
 import type { DebrisPool } from './debris';
 import type { Props } from './props';
 import type { Vehicles } from './vehicles';
 
-export type HoldRef = { type: 'car' | 'debris' | 'prop'; i: number };
+export type HoldRef = { type: 'car' | 'debris' | 'prop' | 'ped'; i: number };
 
 export interface PlayerHost {
+  people: Pick<Pedestrians, 'grabbable' | 'grab' | 'carry' | 'drop'>;
   debris: DebrisPool;
   vehicles: Vehicles;
   props: Props;
@@ -151,11 +153,19 @@ export class Player {
       const score = distance(at, this.pos) + bias;
       if (score < bestScore) { bestScore = score; best = { type: e.type, i: e.i }; }
     }
+    const person = this.host.people.grabbable(add(this.pos, scale(forward, 0.8)));
+    if (person && person.distance - 0.8 < bestScore) return { type: 'ped', i: person.slot };
     return best;
   }
 
   private grab(ref: HoldRef) {
     const { R } = this.ctx;
+    if (ref.type === 'ped') {
+      if (!this.host.people.grab(ref.i)) return;
+      this.holding = ref;
+      this.host.notifyPower(this.pos, 14);
+      return;
+    }
     if (ref.type === 'car') {
       const car = this.host.vehicles.slots[ref.i]!;
       if (car.rider) this.host.riderThrown(car.body.translation().x + 1, car.body.translation().z);
@@ -184,6 +194,13 @@ export class Player {
   private release(linvel: Vec3, spin: number) {
     const ref = this.holding;
     if (!ref) return;
+    if (ref.type === 'ped') {
+      this.host.people.drop(ref.i, linvel);
+      this.holding = null;
+      this.charging = false;
+      this.charge = 0;
+      return;
+    }
     const { R, rng } = this.ctx;
     const h = this.heldBody(ref);
     h.body.setBodyType(R.RigidBodyType.Dynamic, true);
@@ -212,8 +229,7 @@ export class Player {
   }
 
   private throwHeld(input: InputState) {
-    const h = this.heldBody(this.holding!);
-    const from = h.body.translation();
+    const from = this.holding!.type === 'ped' ? this.pos : this.heldBody(this.holding!).body.translation();
     // Mira: raio da câmera, começando à frente do herói.
     const d = normalize(input.aimDir);
     const skip = Math.max(0, (this.pos.x - input.aimOrigin.x) * d.x + (this.pos.y - input.aimOrigin.y) * d.y + (this.pos.z - input.aimOrigin.z) * d.z) + 1;
@@ -444,6 +460,10 @@ export class Player {
 
   private carry(dt: number) {
     if (!this.holding) return;
+    if (this.holding.type === 'ped') {
+      this.host.people.carry(this.holding.i, this.pos.x + Math.sin(this.yaw) * 0.6, this.pos.y - PLAYER_FEET + 0.35, this.pos.z + Math.cos(this.yaw) * 0.6, this.yaw + Math.PI);
+      return;
+    }
     const h = this.heldBody(this.holding);
     this.holdTime = Math.min(1, this.holdTime + dt * 3);
     const t = this.holdTime * this.holdTime * (3 - 2 * this.holdTime);

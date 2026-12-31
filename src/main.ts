@@ -3,7 +3,7 @@ import { Sfx } from './audio/audio';
 import { Input, lockPointer } from './input/input';
 import { GameView, type Quality } from './render/view';
 import { readSave, writeSave } from './save/storage';
-import { DEFAULT_SEED, DT, MAX_CARS, SPACE_ALT, blockIndex } from './shared/constants';
+import { DEFAULT_SEED, DT, MAX_CARS, MAX_PEDS, SPACE_ALT, blockIndex } from './shared/constants';
 import { lerp, lerpAngle } from './shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
@@ -28,6 +28,7 @@ const settings = {
   sound: localStorage.getItem('sound') !== 'off',
   voices: localStorage.getItem('voices') === 'on',
   ambient: localStorage.getItem('ambient') === 'on',
+  violence: localStorage.getItem('violence') !== 'off',
 };
 
 let worker: Worker;
@@ -155,6 +156,7 @@ async function load(save: SaveData | null) {
     };
   });
   send({ t: 'init', seed, save });
+  void ready.then(() => send({ t: 'violence', on: settings.violence }));
   view = await GameView.create(canvas, seed, save, settings.quality, async (v) => { renderProgress = v; report(); await nextFrame(); });
   await ready;
   const cape = localStorage.getItem('cape');
@@ -325,6 +327,13 @@ function bindSettings() {
       view?.setQuality(settings.quality);
     });
   }
+  const violence = $<HTMLInputElement>('violence');
+  violence.checked = settings.violence;
+  violence.addEventListener('change', () => {
+    settings.violence = violence.checked;
+    localStorage.setItem('violence', violence.checked ? 'on' : 'off');
+    send({ t: 'violence', on: settings.violence });
+  });
   const volume = $<HTMLInputElement>('volume');
   volume.value = String(settings.volume);
   volume.addEventListener('input', () => {
@@ -475,6 +484,7 @@ if (import.meta.env.DEV) {
         for (let at = THREATS_AT; curr && at < SNAPSHOT_LENGTH; at += THREAT_STRIDE) if (curr[at]) out.push({ kind: curr[at + 1]!, x: curr[at + 2]!, y: curr[at + 3]!, z: curr[at + 4]!, hp: curr[at + 6]! });
         return out;
       },
+      people: () => Array.from({ length: MAX_PEDS }, (_, i) => PEDS_AT + i * PED_STRIDE).filter((at) => curr && curr[at]).map((at) => ({ x: curr![at + 1]!, y: curr![at + 2]!, z: curr![at + 3]!, state: curr![at + 5]! })),
       state: () => curr && { x: curr[H.px]!, y: curr[H.py]!, z: curr[H.pz]!, mode: curr[H.mode]!, holding: curr[H.holding]!, debris: curr[H.debris]!, simMs: curr[H.simMs]!, fps, yaw: input.yaw },
     },
   });

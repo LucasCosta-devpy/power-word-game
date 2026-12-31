@@ -13,6 +13,7 @@ import { createRng } from '../shared/rng';
 import { THREATS, ThreatKind, ThreatState, isHostile, isLaw } from '../shared/threats';
 import { ChunkKind, SPAWN, generateBlock, isWater, terrainMesh, type BlockDef } from '../shared/worldgen';
 import { Construction } from './construction';
+import { Residents } from './residents';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
 import { DebrisPool } from './debris';
@@ -43,6 +44,7 @@ export class Simulation {
   readonly threats: Threats;
   readonly story: Story;
   readonly construction: Construction;
+  readonly residents: Residents;
   /** Colisores do relevo, por quarteirão de serra. */
   private terrain = new Map<number, RAPIER.Collider>();
   private splashWait = 0;
@@ -104,7 +106,24 @@ export class Simulation {
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
     this.construction = new Construction(this.ctx, this.destruction, this.pedestrians);
+    this.residents = new Residents(this.ctx, this.pedestrians, this.vehicles, this.props, this.blocks);
+    this.pedestrians.onKilled = (ped, severed) => {
+      this.addFame(severed ? -14 : -10);
+      this.story.offend(18);
+      this.pedestrians.notify({ x: ped.x, y: ped.y, z: ped.z }, 40, 'villain');
+      this.ctx.events.push({ t: 'toast', text: 'Você matou uma pessoa. A cidade não vai esquecer.' });
+    };
+    this.pedestrians.onKidnap = (ped) => {
+      this.addFame(-4);
+      this.story.offend(14);
+      this.pedestrians.notify({ x: ped.x, y: ped.y, z: ped.z }, 35, 'villain');
+    };
+    this.pedestrians.onRescue = (ped) => {
+      this.addFame(3);
+      this.pedestrians.remember(ped.person, 'Você me tirou de um prédio em ruínas.');
+    };
     this.player = new Player(this.ctx, {
+      people: this.pedestrians,
       debris: this.debris, vehicles: this.vehicles, props: this.props,
       impact: (c, r, p, d) => this.impact(c, r, p, d),
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
@@ -133,7 +152,7 @@ export class Simulation {
         .map((t) => ({ x: t.x, y: t.y + Math.min(3, THREATS[t.kind].height / 2), z: t.z }))
         .sort((a, b) => distance(a, from) - distance(b, from)),
       knockPeople: (c, r, strength) => this.pedestrians.slots.forEach((ped, i) => {
-        if (ped && Math.hypot(ped.x - c.x, ped.z - c.z) < r) this.pedestrians.knock(i, (ped.x - c.x) * strength * 0.4, (ped.z - c.z) * strength * 0.4, true);
+        if (ped && Math.hypot(ped.x - c.x, ped.z - c.z) < r) this.pedestrians.hurt(i, this.severity(1), (ped.x - c.x) * strength * 0.4, (ped.z - c.z) * strength * 0.4, true);
       }),
     });
     this.threats = new Threats(this.ctx, {
@@ -157,6 +176,8 @@ export class Simulation {
     this.traffic = {
       playerPos: this.player.pos,
       pedestrianNear: (x, z, r) => this.pedestrians.near(x, z, r),
+      busStop: (x, z) => this.residents.busStop(x, z),
+      busArrived: (stop, x, z) => this.residents.busArrived(stop, x, z),
       explode: (at, r, ignore) => this.explode(at, r, ignore),
       riderThrown: (x, z) => this.riderThrown(x, z),
     };
@@ -266,6 +287,7 @@ export class Simulation {
             if (!def || this.populated.has(key)) continue;
             this.populated.add(key);
             this.pedestrians.populate(def);
+            this.residents.populate(def);
             this.animals.populate(def);
           }
         }
@@ -287,6 +309,11 @@ export class Simulation {
     if (this.fighting) return;
     this.addFame(-amount);
     this.story.offend(amount * 1.6);
+  }
+
+  /** Em pleno combate ninguém morre por um golpe de raspão. */
+  private severity(value: number) {
+    return this.fighting ? 1 : value;
   }
 
   addFame(delta: number) {
@@ -498,7 +525,9 @@ export class Simulation {
       }
     }
     this.pedestrians.slots.forEach((p, i) => {
-      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && center.y < 3.5) this.pedestrians.knock(i, dir.x * power, dir.z * power, byPlayer);
+      // O golpe final (ou um ataque pesado) mata; um segundo golpe em quem caiu também.
+      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && Math.abs(center.y - p.y - 1) < 2.5) // Um soco não joga longe: a pessoa cai ali mesmo, ao alcance do próximo golpe.
+        this.pedestrians.hurt(i, byPlayer ? this.severity(power >= 16 ? 3 : 2) : 1, dir.x * power * 0.35, dir.z * power * 0.35, byPlayer);
     });
     this.animals.scare(center, radius + 4);
     this.ctx.events.push({ t: 'fx', kind: 'punch', x: center.x, y: center.y, z: center.z, s: hits ? radius : radius * 0.4 });
@@ -680,6 +709,7 @@ export class Simulation {
     this.threats.update(DT, this.stepCount);
     this.story.update(DT);
     this.construction.update(this.stepCount, this.blocks, this.player.pos, this.attackedAt);
+    this.residents.update(this.stepCount, this.player.pos);
     this.wade();
     if (this.stepCount % 30 === 0) {
       this.debris.updateAdaptive(this.player.pos);
@@ -704,6 +734,7 @@ export class Simulation {
 
   takeEvents(): SimEvent[] {
     const broken: SimEvent[] = this.destruction.takeBroken().map(([block, ids]) => ({ t: 'broken', block, ids }));
+    for (const e of broken) if (e.t === 'broken') this.residents.broken(e.block, e.ids, this.player.pos);
     const events = broken.concat(this.restored, this.ctx.events);
     this.restored = [];
     this.ctx.events.length = 0;
@@ -790,6 +821,7 @@ export class Simulation {
       out[at + 6] = ped.person;
       out[at + 7] = ped.gesture;
       out[at + 8] = ped.role;
+      out[at + 9] = ped.lost;
     });
     this.animals.slots.forEach((a, i) => {
       const at = ANIMALS_AT + i * ANIMAL_STRIDE;

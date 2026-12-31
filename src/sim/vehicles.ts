@@ -4,7 +4,7 @@
  * explodem. O trânsito nasce e some em volta do jogador.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { MAX_CARS, ROAD, blockIndex, roadCoord } from '../shared/constants';
+import { MAX_CARS, PITCH, ROAD, blockIndex, roadCoord } from '../shared/constants';
 import { distance, lerpAngle, normalize, sub, yawQuat, type Quat, type Vec3 } from '../shared/math';
 import type { SavedCar } from '../shared/protocol';
 import { THEMES } from '../shared/themes';
@@ -19,6 +19,11 @@ interface Route {
   blocked: number;
   ignoreCars: number;
   horn: number;
+  /** Ônibus parado no ponto, e o último atendido. */
+  dwell?: number;
+  served?: number;
+  /** Cruzamentos que ainda deve seguir em frente. */
+  straight?: number;
 }
 
 export interface Car {
@@ -58,6 +63,8 @@ export function rotateByQuat(v: Vec3, q: Quat): Vec3 {
 export interface TrafficWorld {
   playerPos: Vec3;
   pedestrianNear(x: number, z: number, radius: number): boolean;
+  busStop(x: number, z: number): number | null;
+  busArrived(stop: number, x: number, z: number): void;
   explode(at: Vec3, radius: number, ignoreCar: number): void;
   riderThrown(x: number, z: number): void;
 }
@@ -152,7 +159,11 @@ export class Vehicles {
     const r = car.route!;
     const { rng } = this.ctx;
     const options = [r.dir, r.dir, (r.dir + 1) % 4, (r.dir + 3) % 4].filter((d) => segment(r.ix, r.iz, d));
-    const next = options.length ? rng.pick(options) : (r.dir + 2) % 4;
+    let next = options.length ? rng.pick(options) : (r.dir + 2) % 4;
+    if ((r.straight ?? 0) > 0 && options.includes(r.dir)) {
+      r.straight!--;
+      next = r.dir;
+    }
     const [ax, az] = DIRS[r.dir]!;
     const [bx, bz] = DIRS[next]!;
     const cx = roadCoord(r.ix);
@@ -203,6 +214,24 @@ export class Vehicles {
       return true;
     }
     return false;
+  }
+
+  /** Há um ônibus em serviço por perto deste ponto? */
+  busNear(x: number, z: number, radius: number): boolean {
+    return this.list.some((c) => c.type === CarType.Bus && c.route && Math.hypot(c.body.translation().x - x, c.body.translation().z - z) < radius);
+  }
+
+  /** Um ônibus vindo pela faixa do ponto, longe dos olhos se der. */
+  spawnBus(x: number, stopZ: number, player: Vec3): boolean {
+    const z = stopZ + (Math.hypot(player.x - x, player.z - stopZ) > 60 ? 16 : PITCH);
+    if (this.list.some((c) => Math.hypot(c.body.translation().x - x, c.body.translation().z - z) < 12)) return false;
+    const slot = this.create(CarType.Bus, 0xf2a51f, x, VEHICLES[CarType.Bus].half.y + 0.02, z, yawQuat(Math.PI), true);
+    if (slot < 0) return false;
+    const car = this.slots[slot]!;
+    car.yaw = Math.PI;
+    car.route = { ix: blockIndex(x), iz: blockIndex(z), dir: 3, path: [], speed: VEHICLES[CarType.Bus].speed, blocked: 0, ignoreCars: 0, horn: 0, straight: 1 };
+    this.planTurn(car);
+    return true;
   }
 
   /** Tira o carro do trânsito ou da vaga e o entrega à física. */
@@ -270,6 +299,21 @@ export class Vehicles {
     const r = car.route!;
     r.ignoreCars -= dt;
     r.horn -= dt;
+    if (car.type === CarType.Bus) {
+      if ((r.dwell ?? 0) > 0) {
+        r.dwell! -= dt;
+        car.speed = 0;
+        return;
+      }
+      const at = car.body.translation();
+      const stop = Math.cos(car.yaw) < -0.95 ? traffic.busStop(at.x, at.z) : null;
+      if (stop !== null && stop !== r.served) {
+        r.served = stop;
+        r.dwell = 6;
+        traffic.busArrived(stop, at.x, at.z);
+        return;
+      }
+    }
     // A checagem de obstáculo é escalonada entre os carros.
     if ((step + i) % 6 === 0) {
       const obstacle = this.obstacleAhead(i, traffic);

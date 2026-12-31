@@ -25,7 +25,7 @@ const DEBRIS_PER_STEP = 90;
 /** Identificador global: quarteirão e índice local. */
 export const chunkId = (block: number, local: number) => block * 4096 + local;
 const blockOf = (id: number) => Math.floor(id / 4096);
-const localIndex = (id: number) => id % 4096;
+export const localIndex = (id: number) => id % 4096;
 
 interface Loaded {
   def: BlockDef;

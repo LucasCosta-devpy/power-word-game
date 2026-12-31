@@ -15,7 +15,7 @@ import { Batch, Rig, gait, walkCycle } from './rig';
 /** Metade da altura do colisor de cada objeto: o modelo tem origem no chão. */
 const PROP_HALF: Record<PropType, number> = {
   [PropType.Lamp]: 2.5, [PropType.Tree]: 1.6, [PropType.Palm]: 2.4, [PropType.Sakura]: 1.4,
-  [PropType.Cypress]: 2.2, [PropType.Bench]: 0.45, [PropType.Cart]: 0.7, [PropType.Hydrant]: 0.4,
+  [PropType.Cypress]: 2.2, [PropType.Bench]: 0.45, [PropType.Cart]: 0.7, [PropType.Hydrant]: 0.4, [PropType.Stop]: 1.25,
 };
 
 const DOGS = [0xc98d4f, 0x6b4a30, 0xe8ddc8, 0x2c2a2a, 0xa9764a];

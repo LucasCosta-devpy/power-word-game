@@ -263,6 +263,14 @@ export function kitMaterial({ local = false, rim = 0, side = THREE.FrontSide }: 
           } else c = wall * 0.82;
           lit = step(0.72, seed.z);
           c *= mix(0.42, 1.0, lit) * (1.0 - h.z * 0.14);
+          // Morador dentro de casa: uma silhueta que anda pela sala.
+          if (fract(seed.x * 7.13 + seed.z * 3.7) > 0.68) {
+            vec2 s = p.xy + d.xy * (1.6 / d.z);
+            float sx = s.x - sin(uTime * (0.15 + seed.y * 0.3) + seed.x * 20.0) * 0.8;
+            float head = step(length(vec2(sx, s.y + 0.02)), 0.17);
+            float body = step(abs(sx), 0.3 - max(0.0, s.y + 0.5) * 0.5) * step(s.y, -0.16);
+            if (max(head, body) > 0.5) c = vec3(0.09, 0.07, 0.08) + seed.z * 0.08;
+          }
           float open = 0.35 + seed.y * 1.4;
           if (seed.x > 0.35 && abs(vLocal.x) > open) c = mix(vec3(0.62, 0.58, 0.5), vec3(0.4, 0.28, 0.26), seed.z) * (0.75 + 0.25 * sin(vLocal.x * 42.0));
           return c;

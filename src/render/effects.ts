@@ -120,6 +120,9 @@ export class Effects {
   private ring = 0;
   private craters: THREE.InstancedMesh;
   private crater = 0;
+  /** Manchas de sangue no chão. */
+  private stains: THREE.InstancedMesh;
+  private stainCount = 0;
   private flash = new THREE.PointLight(0xffa040, 0, 60, 1.6);
   /** Intensidade do tremor de câmera. */
   shake = 0;
@@ -149,6 +152,14 @@ export class Effects {
     );
     this.craters.count = 0;
     this.craters.frustumCulled = false;
+    this.stains = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 11).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x5c070b, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }),
+      160,
+    );
+    this.stains.count = 0;
+    this.stains.frustumCulled = false;
+    scene.add(this.stains);
     const light = () => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), light());
     this.pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0), light());
@@ -158,6 +169,21 @@ export class Effects {
       m.frustumCulled = false;
     }
     scene.add(this.craters, this.flash, this.dome, this.pillar, this.meteor);
+  }
+
+  /** Uma poça e alguns respingos. */
+  private stain(x: number, y: number, z: number, size: number) {
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < 4; i++) {
+      const s = i ? size * (0.12 + Math.random() * 0.22) : size;
+      const reach = i ? size * (1 + Math.random() * 1.4) : 0;
+      const a = Math.random() * Math.PI * 2;
+      m.makeScale(s, 1, s * (0.6 + Math.random() * 0.5));
+      m.setPosition(x + Math.cos(a) * reach, Math.max(0.03, y + 0.02) + Math.random() * 0.012, z + Math.sin(a) * reach);
+      this.stains.setMatrixAt(this.stainCount++ % 160, m);
+    }
+    this.stains.count = Math.min(this.stainCount, 160);
+    this.stains.instanceMatrix.needsUpdate = true;
   }
 
   private falls(form: number) {
@@ -248,6 +274,10 @@ export class Effects {
   play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number, dir?: { x: number; y: number; z: number }) {
     const shake = (v: number) => (this.shake = Math.min(1.2, this.shake + v * Math.max(0, 1 - distance / 60)));
     switch (kind) {
+      case 'blood':
+        this.soft.emit(x, y, z, { count: Math.ceil(16 * s), color: 0x8c0f14, size: 0.16, life: 0.7, speed: 2.2 * s, spread: 0.3, gravity: 16, alpha: 0.95 });
+        this.stain(x, y - 0.6, z, 0.45 * s);
+        break;
       case 'splash':
         this.glow.emit(x, y, z, { count: Math.ceil(8 * s), color: 0xbfe6ff, size: 0.24, life: 0.5, speed: 3.5 * s, spread: 0.5, gravity: 14 });
         break;

@@ -10,7 +10,7 @@ import { THEMES } from './themes';
 import { CarType, PAINTS, TRAFFIC_MIX } from './vehicles';
 
 export const enum ChunkKind { Wall = 0, Glass = 1, Slab = 2 }
-export const enum PropType { Lamp, Tree, Palm, Sakura, Cypress, Bench, Cart, Hydrant }
+export const enum PropType { Lamp, Tree, Palm, Sakura, Cypress, Bench, Cart, Hydrant, Stop }
 export const enum AnimalKind { Dog, Cat, Pigeon, Cow, Horse, Camel }
 
 export interface ChunkDef {
@@ -518,10 +518,25 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
   } else if (rng.chance(0.06) && block.roads[0]) {
     block.parked.push({ type: CarType.Pickup, color: rng.pick(PAINTS), x: roadCoord(i) + PARKING + 1, z: cz, yaw: Math.PI });
   }
+  // No fim da lista, para os índices dos outros objetos não mudarem.
+  if (hasStop(i, j)) prop(PropType.Stop, -17.2, 0, -Math.PI / 2);
   return block;
 }
 
 /** Cantos do circuito de calçada de um quarteirão. */
+/** Calçada em frente à porta de um prédio, se ele tiver porta. */
+export function doorOf(def: BlockDef, b: BuildingDef): { x: number; z: number } | null {
+  if (b.style === 'ponte' || b.style === 'obra' || (b.style === 'torre' && b.seed % 2 !== 0)) return null;
+  const { nx, nz } = b.tiers[0]!;
+  const n = nx / b.span;
+  const width = CELL * b.span;
+  const x = b.x + (Math.floor(n / 2) + 0.5) * width - (n * width) / 2;
+  return { x, z: b.z + (b.z >= blockCenter(def.j) ? 1 : -1) * ((nz * CELL) / 2 + 0.6) };
+}
+
+/** Quarteirões com ponto de ônibus, sempre na calçada oeste. */
+export const hasStop = (i: number, j: number) => isCity(i, j) && (((i * 7 + j * 3) % 4) + 4) % 4 === 0 && localOf(i) !== 0;
+
 export function sidewalkCorner(i: number, j: number, corner: number): { x: number; z: number } {
   const r = BLOCK / 2 - SIDEWALK / 2;
   const [ox, oz] = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const)[((corner % 4) + 4) % 4]!;

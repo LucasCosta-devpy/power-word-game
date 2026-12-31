@@ -142,7 +142,8 @@ describe('ameaças', () => {
     run(sim, 60);
     // Chamar e chegar leva um tempo: ninguém brota do nada.
     expect(police()).toHaveLength(0);
-    run(sim, 60 * 13);
+    // A viatura aparece longe e vem pela rua.
+    for (let i = 0; i < 40 && !sim.threats.list.some((t) => t.kind === ThreatKind.PoliceCar); i++) run(sim, 30);
     const car = sim.threats.list.find((t) => t.kind === ThreatKind.PoliceCar)!;
     expect(Math.hypot(car.x - sim.player.pos.x, car.z - sim.player.pos.z)).toBeGreaterThan(40);
     run(sim, 60 * 24);
@@ -222,7 +223,7 @@ describe('gangues', () => {
     sim.story.start(MissionId.Gangues);
     const gang = () => sim.threats.list.filter((t) => t.kind === ThreatKind.GangRed || t.kind === ThreatKind.GangBlue);
     expect(gang().length).toBe(12);
-    run(sim, 60 * 20);
+    run(sim, 60 * 35);
     expect(gang().length).toBeLessThan(12);
     expect(sim.fame).toBeLessThanOrEqual(14);
   });

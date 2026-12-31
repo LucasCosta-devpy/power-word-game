@@ -35,7 +35,7 @@ export const emptyInput = (): InputState => ({
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
-  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova' | 'splash';
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova' | 'splash' | 'blood';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
@@ -70,7 +70,7 @@ export interface Card {
 }
 
 export const enum PlayerMode { Ground = 0, Air = 1, Flying = 2, Slam = 3 }
-export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor, Fight, Work }
+export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor, Fight, Work, Wait, Trapped, Falling, Held, Dead }
 /** Ofício de quem está em serviço, para o uniforme. */
 export const enum Role { Civil, Farmer, Builder, Astronaut }
 export const enum AnimalState { Idle, Walk, Flee, Fly }
@@ -92,8 +92,8 @@ export const H = {
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
 export const CAR_STRIDE = 14;
-/** [uid, x y z, rumo, estado, pessoa, gesto, ofício] */
-export const PED_STRIDE = 9;
+/** [uid, x y z, rumo, estado, pessoa, gesto, ofício, membros perdidos] */
+export const PED_STRIDE = 10;
 /** [uid, espécie, x y z, rumo, estado] */
 export const ANIMAL_STRIDE = 7;
 /** [tipo (-1 = vazio), x y z, qx qy qz qw] */
@@ -148,6 +148,8 @@ export type ToWorker =
   /** Desce do espaço sobre outro ponto do mundo. */
   | { t: 'travel'; to: Vec3 }
   | { t: 'form'; id: number }
+  /** Liga ou desliga mortes, sangue e desmembramento. */
+  | { t: 'violence'; on: boolean }
   /** Começa a missão; -1 abandona. */
   | { t: 'mission'; id: number }
   | { t: 'buffer'; buffer: ArrayBuffer }

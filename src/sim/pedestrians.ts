@@ -2,14 +2,14 @@
  * Pessoas. Não são corpos físicos: caminham, conversam, sentam, vendem,
  * correm, percebem o que acontece ao redor e reagem conforme a personalidade.
  */
-import { MACRO, MAX_PEDS, PITCH } from '../shared/constants';
+import { MACRO, MAX_PEDS, PITCH, blockKey } from '../shared/constants';
 import { clamp, lerpAngle, type Vec3 } from '../shared/math';
 import { Gesture, PedState, Role, type Card } from '../shared/protocol';
 import {
   ageGroup, biography, cityPopulation, findPerson, fullName, presentAt, relatives, routine, cityOfPerson, type Person,
 } from '../shared/society';
 import { decide, seesHero, type Percept } from './brain';
-import { PropType, cropStage, isCity, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
+import { PropType, cropStage, isCity, isWater, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 
 export type Danger = 'explosion' | 'destruction' | 'power' | 'monster' | 'alien' | 'villain';
@@ -60,7 +60,13 @@ export interface Ped {
   role: Role;
   /** Onde trabalha e para onde vai agora. */
   site: { x: number; z: number; w: number; d: number } | null;
-  task: { x: number; z: number; wait: number; carrying: boolean };
+  task: { x: number; z: number; wait: number; carrying: boolean; vanish: boolean; stop: number };
+  /** Menor de idade: nunca é agarrado nem ferido. */
+  minor: boolean;
+  /** Velocidade vertical, quando cai. */
+  vy: number;
+  /** Membros perdidos: braços (1, 2) e pernas (4, 8). */
+  lost: number;
 }
 
 const LINES = {
@@ -81,6 +87,9 @@ const TALKS = [
   ['O trânsito tá um caos.', 'Derrubaram um prédio?', 'Dizem que foi um soco.', 'Um soco? Sei...'],
 ];
 
+/** Estados em que o corpo não obedece mais à própria pessoa. */
+export const helpless = (s: PedState) => s === PedState.Trapped || s === PedState.Falling || s === PedState.Held || s === PedState.Dead;
+
 const ARRIVAL = {
   good: ['É ELE!', 'Olha quem chegou!', 'Aaaah, não acredito!', 'O herói! O herói!', 'Tira foto, tira foto!', 'Gente, corre aqui!'],
   bad: ['É O VILÃO!', 'Socorro!', 'Ele voltou!', 'Corre, corre!', 'Sai todo mundo!'],
@@ -93,6 +102,10 @@ export class Pedestrians {
   private sayCooldown = 0;
   onDogWalker: (origin: number, owner: number, x: number, z: number) => void = () => {};
   onHurtByPlayer: () => void = () => {};
+  /** O herói matou alguém. */
+  onKilled: (ped: Ped, severed: boolean) => void = () => {};
+  /** Com a violência desligada, ninguém morre nem sangra. */
+  violence = true;
   /** O que cada morador lembra do herói. */
   private memories = new Map<number, string[]>();
   private holding = false;
@@ -153,10 +166,12 @@ export class Pedestrians {
       bravery: rng.next(), curiosity: rng.next(), danger: null, pending: null, knockX: 0, knockZ: 0, detour: 0,
       partner: 0, talk: rng.range(0, 4), line: 0, topic: 0,
       person: 0, gesture: Gesture.None, gestureTime: 0, noticed: rng.range(0, 3), follow: 0, action: '', thought: '', path: [],
-      y: 0, role: Role.Civil, site: null, task: { x, z, wait: 0, carrying: false },
+      y: 0, role: Role.Civil, site: null, task: { x, z, wait: 0, carrying: false, vanish: false, stop: 0 },
+      minor: false, vy: 0, lost: 0,
     };
     const who = person ?? this.stranger(x, z);
     ped.person = who.id;
+    ped.minor = who.age < 18;
     ped.bravery = who.bravery;
     ped.curiosity = who.curiosity;
     this.slots[slot] = ped;
@@ -255,8 +270,11 @@ export class Pedestrians {
       }
       return this.stranger(def.i * PITCH, def.j * PITCH);
     };
+    // Sobram vagas para quem sai de um prédio em ruínas ou desce do ônibus.
+    let free = this.slots.filter((p) => p === null).length - 28;
     const add = (x: number, z: number, habit: PedState, yaw?: number, who: Person = next()) => {
       left--;
+      if (free-- <= 0) return null;
       return this.add(def.key, x, z, habit, yaw, who);
     };
 
@@ -295,7 +313,8 @@ export class Pedestrians {
   }
 
   depopulate(origin: number) {
-    this.slots.forEach((p, i) => { if (p?.origin === origin) this.slots[i] = null; });
+    // Quem está no colo ou caindo continua existindo.
+    this.slots.forEach((p, i) => { if (p?.origin === origin && p.state !== PedState.Held && p.state !== PedState.Falling) this.slots[i] = null; });
   }
 
   find(uid: number): Ped | null {
@@ -303,7 +322,7 @@ export class Pedestrians {
   }
 
   near(x: number, z: number, radius: number): boolean {
-    return this.slots.some((p) => p !== null && Math.abs(p.x - x) < radius && Math.abs(p.z - z) < radius);
+    return this.slots.some((p) => p !== null && p.y < 2 && p.state !== PedState.Dead && Math.abs(p.x - x) < radius && Math.abs(p.z - z) < radius);
   }
 
   private say(slot: number, line: string, force = false) {
@@ -335,7 +354,7 @@ export class Pedestrians {
     const { rng } = this.ctx;
     let frightened = 0;
     for (const p of this.slots) {
-      if (!p || p.state === PedState.Down || p.state === PedState.Fight) continue;
+      if (!p || p.state === PedState.Down || p.state === PedState.Fight || helpless(p.state)) continue;
       const d = Math.hypot(p.x - at.x, p.z - at.z);
       if (d > radius) continue;
       let state: PedState;
@@ -368,7 +387,7 @@ export class Pedestrians {
 
   /** O herói acabou de pousar (ou frear) no meio das pessoas. */
   private arrival(player: Vec3) {
-    const near = this.list.filter((p) => p.state !== PedState.Down && p.state !== PedState.Fight && Math.hypot(p.x - player.x, p.z - player.z) < 26);
+    const near = this.list.filter((p) => p.state !== PedState.Down && p.state !== PedState.Fight && !helpless(p.state) && Math.hypot(p.x - player.x, p.z - player.z) < 26);
     if (near.length < 2) return;
     const { rng } = this.ctx;
     const fame = this.fame();
@@ -399,9 +418,144 @@ export class Pedestrians {
     }
   }
 
+  /** Faz alguém fugir de um ponto. */
+  panic(p: Ped, x: number, z: number, line: string | null) {
+    p.state = PedState.Flee;
+    p.pending = null;
+    p.partner = 0;
+    p.timer = this.ctx.rng.range(5, 9);
+    p.danger = { x, z, age: 0 };
+    if (line) this.say(this.slots.indexOf(p), line);
+  }
+
+  /** Volta à vida normal: caminha pela calçada mais próxima. */
+  release(p: Ped) {
+    p.habit = p.role === Role.Civil ? PedState.Walk : PedState.Work;
+    this.resume(p);
+  }
+
+  /**
+   * Golpe com intenção: 1 derruba, 2 mata quem já está caído, 3 mata e
+   * 4 também arranca membros. Menores só se assustam.
+   */
+  hurt(slot: number, severity: number, vx: number, vz: number, byPlayer: boolean) {
+    const p = this.slots[slot];
+    if (!p || helpless(p.state)) return;
+    if (this.violence && !p.minor && (severity >= 3 || (severity === 2 && p.state === PedState.Down))) {
+      p.knockX = clamp(vx, -9, 9);
+      p.knockZ = clamp(vz, -9, 9);
+      this.kill(p, severity >= 4, byPlayer);
+    } else this.knock(slot, vx, vz, byPlayer);
+  }
+
+  private kill(p: Ped, sever: boolean, byPlayer: boolean) {
+    const { rng } = this.ctx;
+    p.state = PedState.Dead;
+    p.timer = 30;
+    p.pending = null;
+    p.gesture = Gesture.None;
+    p.follow = 0;
+    if (sever) p.lost = (1 << rng.int(0, 3)) | (rng.chance(0.6) ? 1 << rng.int(0, 3) : 0);
+    this.ctx.events.push({ t: 'fx', kind: 'blood', x: p.x, y: p.y + 0.6, z: p.z, s: sever ? 3 : 1.5 });
+    if (byPlayer) this.onKilled(p, sever);
+  }
+
+  /** Adulto ao alcance das mãos do herói. */
+  grabbable(at: Vec3): { slot: number; distance: number } | null {
+    let best: { slot: number; distance: number } | null = null;
+    this.slots.forEach((p, slot) => {
+      if (!p || p.minor || p.state === PedState.Dead || p.state === PedState.Held) return;
+      const d = Math.hypot(p.x - at.x, p.y + 1 - at.y, p.z - at.z);
+      if (d < 2.8 && (!best || d < best.distance)) best = { slot, distance: d };
+    });
+    return best;
+  }
+
+  /** O herói pega alguém no colo. */
+  grab(slot: number): boolean {
+    const p = this.slots[slot];
+    if (!p || p.minor || p.state === PedState.Dead) return false;
+    // Tirar alguém de um andar em perigo é resgate, não sequestro.
+    p.task.stop = p.state === PedState.Trapped ? -1 : 0;
+    p.state = PedState.Held;
+    p.pending = null;
+    p.follow = 0;
+    p.partner = 0;
+    p.gesture = Gesture.None;
+    p.task.wait = 0;
+    return true;
+  }
+
+  carry(slot: number, x: number, y: number, z: number, yaw: number) {
+    const p = this.slots[slot];
+    if (p?.state === PedState.Held) Object.assign(p, { x, y, z, yaw });
+  }
+
+  /** Solta ou arremessa quem estava no colo. */
+  drop(slot: number, velocity: Vec3) {
+    const p = this.slots[slot];
+    if (p?.state !== PedState.Held) return;
+    p.state = PedState.Falling;
+    p.knockX = clamp(velocity.x, -60, 60);
+    p.knockZ = clamp(velocity.z, -60, 60);
+    p.vy = clamp(velocity.y, -60, 60);
+    p.task.wait = 0;
+  }
+
+  /** Chamado quando o herói salva alguém ou abusa da força. */
+  onRescue: (ped: Ped) => void = () => {};
+  onKidnap: (ped: Ped) => void = () => {};
+
+  private groundBelow(p: Ped): number {
+    const { R, world } = this.ctx;
+    const hit = world.castRay(new R.Ray({ x: p.x, y: p.y + 0.6, z: p.z }, { x: 0, y: -1, z: 0 }), p.y + 3, true, undefined, GROUPS.staticOnly);
+    return hit ? Math.max(0, p.y + 0.6 - hit.timeOfImpact) : 0;
+  }
+
+  private fall(p: Ped, dt: number) {
+    p.task.wait += dt;
+    p.vy = Math.max(-55, p.vy - 20 * dt);
+    p.x += p.knockX * dt;
+    p.z += p.knockZ * dt;
+    const ground = this.groundBelow(p);
+    p.y += p.vy * dt;
+    if (p.y > ground || p.vy > 0) return;
+    const speed = Math.hypot(p.knockX, p.vy, p.knockZ);
+    p.y = ground;
+    p.origin = blockKey(Math.floor(p.x / PITCH), Math.floor(p.z / PITCH));
+    const water = ground < 1 && isWater(p.x, p.z);
+    if (water) this.ctx.events.push({ t: 'fx', kind: 'splash', x: p.x, y: 0.3, z: p.z, s: 3 });
+    p.knockX *= 0.3;
+    p.knockZ *= 0.3;
+    p.vy = 0;
+    const rescued = p.task.stop === -1 && speed < 11;
+    p.task.stop = 0;
+    if (!water && speed > 17 && this.violence) {
+      this.kill(p, speed > 32, true);
+    } else if (!water && speed > 8) {
+      p.state = PedState.Down;
+      p.timer = 6;
+      p.danger = { x: p.x, z: p.z, age: 0 };
+      this.onHurtByPlayer();
+    } else if (rescued) {
+      this.release(p);
+      p.state = PedState.Watch;
+      p.timer = 6;
+      p.gesture = Gesture.Cheer;
+      p.gestureTime = 5;
+      this.say(this.slots.indexOf(p), 'Você me salvou!', true);
+      this.onRescue(p);
+    } else this.panic(p, p.x + 1, p.z + 1, 'Nunca mais faça isso!');
+  }
+
   knock(slot: number, vx: number, vz: number, byPlayer = false) {
     const p = this.slots[slot];
-    if (!p || p.state === PedState.Down) return;
+    if (!p || p.state === PedState.Down || helpless(p.state)) return;
+    if (p.minor) {
+      // Crianças não se machucam: só correm.
+      if (p.state !== PedState.Flee) this.panic(p, p.x - vx, p.z - vz, null);
+      return;
+    }
     if (byPlayer) {
       this.remember(p.person, 'Você me derrubou. Não vou esquecer.');
       this.onHurtByPlayer();
@@ -569,7 +723,8 @@ export class Pedestrians {
       [PedState.Walk]: leader ? `Caminhando com ${this.nameOf(leader)}` : now.text, [PedState.Chat]: 'Conversando', [PedState.Flee]: 'Fugindo',
       [PedState.Cower]: 'Se protegendo', [PedState.Watch]: 'Olhando para você', [PedState.Down]: 'Caído no chão', [PedState.Sit]: 'Descansando no banco',
       [PedState.Phone]: 'No celular', [PedState.Jog]: 'Correndo para se exercitar', [PedState.Vendor]: 'Vendendo no carrinho', [PedState.Fight]: 'Enfrentando o perigo',
-      [PedState.Work]: p.action || 'Trabalhando',
+      [PedState.Work]: p.action || 'Trabalhando', [PedState.Wait]: p.action, [PedState.Trapped]: 'Presa no andar, pedindo socorro',
+      [PedState.Falling]: 'Caindo!', [PedState.Held]: 'Nos seus braços', [PedState.Dead]: 'Sem vida',
     };
     const trade = ['', 'Lavrador', 'Pedreiro', 'Astronauta'][p.role];
     const where = (s: { i: number; j: number }) => {
@@ -597,13 +752,13 @@ export class Pedestrians {
     this.slots.forEach((p, i) => {
       if (!p) return;
       for (const h of hazards) {
-        if (p.state !== PedState.Down && h.y < 2.5 && Math.abs(h.x - p.x) < h.r && Math.abs(h.z - p.z) < h.r) {
+        if (p.state !== PedState.Down && !helpless(p.state) && p.y < 2 && h.y < 2.5 && Math.abs(h.x - p.x) < h.r && Math.abs(h.z - p.z) < h.r) {
           this.knock(i, h.vx * 0.5, h.vz * 0.5);
         }
       }
       const toPlayer = Math.hypot(p.x - player.x, p.z - player.z);
       // Atualização por distância: quem está longe roda a 10 Hz.
-      const far = toPlayer > 90;
+      const far = toPlayer > 90 && p.state !== PedState.Falling;
       if (far && (step + i) % 6 !== 0) return;
       const d = far ? dt * 6 : dt;
       const check = !far && (step + i) % 8 === 0;
@@ -626,7 +781,7 @@ export class Pedestrians {
       p.noticed -= d;
       if (p.gestureTime > 0 && (p.gestureTime -= d) <= 0) p.gesture = Gesture.None;
       // Decide cerca de quatro vezes por segundo, em turnos.
-      if (!far && (step + i * 3) % 15 === 0) this.think(i, p, player);
+      if (!far && !helpless(p.state) && p.state !== PedState.Wait && (step + i * 3) % 15 === 0) this.think(i, p, player);
       switch (p.state) {
         case PedState.Walk:
         case PedState.Jog: {
@@ -699,6 +854,50 @@ export class Pedestrians {
         case PedState.Work:
           this.labour(p, d, check);
           break;
+        case PedState.Wait: {
+          const gap = Math.hypot(p.task.x - p.x, p.task.z - p.z);
+          if (gap > 0.5) this.walkToward(p, Math.atan2(p.task.x - p.x, p.task.z - p.z), 1.8, d, check && !p.task.vanish);
+          else if (!p.task.vanish) p.yaw = lerpAngle(p.yaw, -Math.PI / 2, Math.min(1, d * 5));
+          // Entrou pela porta (do prédio ou do ônibus).
+          if (p.task.vanish && (gap <= 0.7 || (p.task.wait -= d) <= 0)) this.slots[i] = null;
+          break;
+        }
+        case PedState.Trapped:
+          p.gesture = Gesture.Wave;
+          p.gestureTime = 2;
+          p.yaw = lerpAngle(p.yaw, Math.atan2(player.x - p.x, player.z - p.z), Math.min(1, d * 4));
+          if ((p.task.wait -= d) <= 0) {
+            p.task.wait = rng.range(3, 6);
+            if (toPlayer < 60) this.say(i, rng.pick(['Aqui em cima!', 'Socorro, me tira daqui!', 'Não consigo descer!']), true);
+          }
+          // O piso cedeu.
+          if (check && p.y - this.groundBelow(p) > 0.8) {
+            p.state = PedState.Falling;
+            p.vy = 0;
+            p.knockX = p.knockZ = 0;
+          }
+          break;
+        case PedState.Falling:
+          this.fall(p, d);
+          break;
+        case PedState.Held:
+          // Sequestro: a cidade percebe depois de alguns segundos.
+          if (p.task.stop === 0 && p.task.wait >= 0 && (p.task.wait += d) > 4) {
+            p.task.wait = -1;
+            this.onKidnap(p);
+          }
+          if ((p.talk -= d) <= 0) {
+            p.talk = rng.range(2, 4);
+            this.say(i, rng.pick(p.task.stop === -1 ? ['Obrigado!', 'Cuidado comigo!', 'Que alto!'] : ['Me solta!', 'Socorro!', 'Para onde está me levando?!', 'Não, por favor!']), true);
+          }
+          break;
+        case PedState.Dead:
+          p.x += p.knockX * d;
+          p.z += p.knockZ * d;
+          p.knockX *= Math.pow(0.04, d);
+          p.knockZ *= Math.pow(0.04, d);
+          if (p.timer <= 0) this.slots[i] = null;
+          break;
         case PedState.Down:
           p.x += p.knockX * d;
           p.z += p.knockZ * d;
@@ -714,7 +913,7 @@ export class Pedestrians {
       const dx = p.x - player.x;
       const dz = p.z - player.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 0.9 && dist > 0.01 && player.y < 3 && p.state !== PedState.Down && p.state !== PedState.Sit) {
+      if (dist < 0.9 && dist > 0.01 && player.y < 3 && p.y < 2 && p.state !== PedState.Down && p.state !== PedState.Sit && !helpless(p.state)) {
         p.x += (dx / dist) * (0.9 - dist);
         p.z += (dz / dist) * (0.9 - dist);
       }
