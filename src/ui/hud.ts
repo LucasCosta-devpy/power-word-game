@@ -223,7 +223,7 @@ export class Hud {
       card.style.setProperty('--c', `#${f.color.toString(16).padStart(6, '0')}`);
       const bar = (label: string, v: number) => `<p class="stat"><span>${label}</span><em>${'■'.repeat(v)}<s>${'■'.repeat(5 - v)}</s></em></p>`;
       // Conteúdo fixo do próprio jogo.
-      card.innerHTML = `<kbd>${i + 1}</kbd><strong>${f.name}</strong><small>${f.title}</small>${bar('Força', f.stats[0])}${bar('Velocidade', f.stats[1])}${bar('Defesa', f.stats[2])}<p><b>V</b> ${f.primary}</p><p><b>G</b> ${f.secondary}</p><p class="fly">${f.flies ? 'Voa' : 'Não voa'}</p>`;
+      card.innerHTML = `<kbd>${i + 1}</kbd><strong>${f.name}</strong><small>${f.title}</small>${bar('Força', f.stats[0])}${bar('Velocidade', f.stats[1])}${bar('Defesa', f.stats[2])}<p><b>V</b> ${f.primary}</p><p><b>G</b> ${f.secondary}</p><p><b>B</b> ${f.ultimate}</p><p class="fly">${f.flies ? 'Voa' : 'Não voa'}</p>`;
       grid.append(card);
     });
   }
@@ -236,6 +236,7 @@ export class Hud {
     $('form-name').textContent = f.name;
     $('form-v').textContent = f.primary;
     $('form-g').textContent = f.secondary;
+    $('form-b').textContent = f.ultimate;
     this.flight.hidden = !f.flies;
     [...$('avatar-grid').children].forEach((c, i) => c.classList.toggle('current', i === id));
   }

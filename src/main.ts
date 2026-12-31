@@ -39,6 +39,8 @@ const events: SimEvent[] = [];
 /** Mergulho de volta do espaço: destino e tempo já decorrido. */
 let diving: { x: number; z: number; time: number } | null = null;
 let flash = 0;
+/** O clarão atual é de explosão, não da saída da atmosfera. */
+let blinded = false;
 let seed = DEFAULT_SEED;
 /** Ser vivo na mira e ficha aberta. */
 let aimed: { target: 'ped' | 'animal'; slot: number } | null = null;
@@ -239,6 +241,9 @@ function frame(now: number) {
   const s = prev ? blend(prev, curr, Math.min(1, (performance.now() - receivedAt) / 1000 / interval)) : curr;
   const keys = playing ? input.read(view.camera.position, view.aim) : null;
   flash = Math.max(0, flash - dt * 0.9);
+  const glare = view.takeGlare();
+  if (glare > 0) { flash = glare; blinded = true; }
+  if (flash === 0) blinded = false;
 
   // Acima da atmosfera o jogo troca para o globo; a simulação só mantém o herói pairando.
   if (playing && !view.orbit.active && !diving && s[H.py]! >= SPACE_ALT) {
@@ -271,7 +276,7 @@ function frame(now: number) {
   // Escurece aos poucos na saída da atmosfera e clareia na reentrada.
   const leaving = view.orbit.active ? 0 : THREE.MathUtils.smoothstep(s[H.py]!, SPACE_ALT - 40, SPACE_ALT) * (diving ? 0 : 1);
   const arriving = view.orbit.active ? THREE.MathUtils.smoothstep(view.orbit.info.dive, 0.6, 1) : 0;
-  $('fade').style.background = diving || arriving > 0 ? '#dcebfa' : '#04081a';
+  $('fade').style.background = blinded ? '#fff1d6' : diving || arriving > 0 ? '#dcebfa' : '#04081a';
   $('fade').style.opacity = String(Math.max(flash, leaving, arriving));
   if (view.orbit.active) return;
 

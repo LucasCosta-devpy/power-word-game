@@ -15,6 +15,8 @@ export const MACRO = 24;
 export const CITY_RADIUS = 9;
 
 export const DEBRIS_MAX = 600;
+/** Alcance do poder supremo, em metros. */
+export const CATACLYSM_RADIUS = 60;
 export const MAX_CARS = 64;
 export const MAX_PEDS = 180;
 export const MAX_ANIMALS = 60;

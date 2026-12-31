@@ -13,6 +13,7 @@ export interface InputState {
   beamHeld: boolean;
   speedPressed: boolean;
   breathPressed: boolean;
+  ultimatePressed: boolean;
   /** Multiplicador de velocidade escolhido pelo jogador. */
   boost: number;
   jumpPressed: boolean;
@@ -25,16 +26,16 @@ export interface InputState {
   aimDir: Vec3;
 }
 
-export const EDGE_KEYS = ['jumpPressed', 'flyPressed', 'attackPressed', 'attackReleased', 'grabPressed', 'slamPressed', 'speedPressed', 'breathPressed'] as const;
+export const EDGE_KEYS = ['jumpPressed', 'flyPressed', 'attackPressed', 'attackReleased', 'grabPressed', 'slamPressed', 'speedPressed', 'breathPressed', 'ultimatePressed'] as const;
 
 export const emptyInput = (): InputState => ({
-  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false, beamHeld: false, speedPressed: false, breathPressed: false, boost: 1,
+  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false, beamHeld: false, speedPressed: false, breathPressed: false, ultimatePressed: false, boost: 1,
   jumpPressed: false, flyPressed: false, attackPressed: false, attackReleased: false, grabPressed: false, slamPressed: false,
   aimOrigin: { x: 0, y: 5, z: 0 }, aimDir: { x: 0, y: 0, z: 1 },
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
-  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream';
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =

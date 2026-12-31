@@ -1,5 +1,7 @@
 /** Partículas, ondas de choque, crateras e clarões. Tudo em pools fixos. */
 import * as THREE from 'three';
+import { CATACLYSM_RADIUS } from '../shared/constants';
+import { FORMS, FormId } from '../shared/forms';
 import type { FxKind } from '../shared/protocol';
 import { craterTexture } from './textures';
 
@@ -121,6 +123,14 @@ export class Effects {
   private flash = new THREE.PointLight(0xffa040, 0, 60, 1.6);
   /** Intensidade do tremor de câmera. */
   shake = 0;
+  /** Clarão na tela inteira (0 a 1), consumido por quem desenha a interface. */
+  glare = 0;
+  private dome: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  private pillar: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private meteor: THREE.Mesh<THREE.IcosahedronGeometry, THREE.MeshBasicMaterial>;
+  /** Golpe supremo em andamento: o aviso e depois a explosão. */
+  private omen: { x: number; z: number; form: number; time: number } | null = null;
+  private blast: { x: number; z: number; form: number; time: number } | null = null;
 
   constructor(scene: THREE.Scene) {
     this.soft = new Particles(scene, THREE.NormalBlending);
@@ -139,7 +149,86 @@ export class Effects {
     );
     this.craters.count = 0;
     this.craters.frustumCulled = false;
-    scene.add(this.craters, this.flash);
+    const light = () => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), light());
+    this.pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0), light());
+    this.meteor = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffb060, fog: false }));
+    for (const m of [this.dome, this.pillar, this.meteor]) {
+      m.visible = false;
+      m.frustumCulled = false;
+    }
+    scene.add(this.craters, this.flash, this.dome, this.pillar, this.meteor);
+  }
+
+  private falls(form: number) {
+    return form === FormId.Brasa || form === FormId.Basalto;
+  }
+
+  /** O que antecede o golpe: um facho do céu e, nos avatares de fogo e pedra, o meteoro. */
+  private animateOmen(dt: number) {
+    const o = this.omen;
+    this.pillar.visible = !!o;
+    this.meteor.visible = !!o && this.falls(o.form);
+    if (!o) return;
+    o.time += dt;
+    const t = Math.min(1, o.time / 1.4);
+    const color = FORMS[o.form]!.color;
+    this.pillar.position.set(o.x, 0, o.z);
+    this.pillar.scale.set(0.4 + t * 4, 260, 0.4 + t * 4);
+    this.pillar.material.color.setHex(color);
+    this.pillar.material.opacity = 0.2 + t * 0.6;
+    if (this.meteor.visible) {
+      this.meteor.position.set(o.x + (1 - t) * 60, 4 + (1 - t * t) * 190, o.z - (1 - t) * 40);
+      this.meteor.scale.setScalar(7);
+      this.meteor.rotation.set(o.time * 5, o.time * 3, 0);
+      this.glow.emit(this.meteor.position.x, this.meteor.position.y, this.meteor.position.z, { count: 14, color: 0xff6a1a, size: 7, life: 0.5, speed: 6, spread: 6 });
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 6 + Math.random() * 26;
+      this.glow.emit(o.x + Math.cos(a) * r, 0.5, o.z + Math.sin(a) * r, { count: 1, color, size: 1.1, life: 0.9, speed: 0.2, up: 9 + Math.random() * 12 });
+    }
+    if (o.time > 1.6) this.omen = null;
+  }
+
+  /** A onda que se abre, o cogumelo de poeira e o que é próprio de cada avatar. */
+  private animateBlast(dt: number, distance: (x: number, z: number) => number) {
+    const b = this.blast;
+    this.dome.visible = !!b && b.time < 1.8;
+    if (!b) return;
+    b.time += dt;
+    const reach = Math.min(1, b.time / 1.5);
+    const radius = 4 + CATACLYSM_RADIUS * reach;
+    const color = FORMS[b.form]!.color;
+    this.dome.position.set(b.x, 0, b.z);
+    this.dome.scale.set(radius, radius * 0.75, radius);
+    this.dome.material.color.setHex(b.form === FormId.Umbra ? 0x6a2bd0 : color);
+    this.dome.material.opacity = Math.max(0, 0.75 - b.time * 0.42);
+    if (b.time < 1.6) {
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const [x, z] = [b.x + Math.cos(a) * radius, b.z + Math.sin(a) * radius];
+        this.soft.emit(x, 1.5, z, { count: 1, color: 0xb9ac96, size: 7, life: 3.2, speed: 2, grow: 3, alpha: 0.6, push: { x: Math.cos(a) * 12, y: 2, z: Math.sin(a) * 12 } });
+        this.glow.emit(x, 1, z, { count: 1, color, size: 3, life: 0.5, speed: 6 });
+      }
+    }
+    // Coluna de fumaça e fogo no centro, com o chapéu do cogumelo.
+    if (b.time < 2.4) {
+      const h = 8 + b.time * 26;
+      this.soft.emit(b.x, h * Math.random(), b.z, { count: 2, color: 0x4a423c, size: 9, life: 3.5, speed: 2, up: 5, grow: 3, spread: 8, alpha: 0.75 });
+      this.soft.emit(b.x, h, b.z, { count: 3, color: 0x6a5a50, size: 11, life: 3, speed: 9, grow: 3, spread: 16, alpha: 0.7 });
+      this.glow.emit(b.x, h * 0.8, b.z, { count: 3, color: 0xff7a1f, size: 8, life: 0.7, speed: 8, spread: 10 });
+    }
+    // Raios e cascalho conforme o avatar.
+    const stormy = b.form === FormId.Faisca || b.form === FormId.Vortice;
+    if (b.time < 2.5 && Math.random() < (stormy ? 0.5 : 0.08)) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * radius;
+      const [x, z] = [b.x + Math.cos(a) * r, b.z + Math.sin(a) * r];
+      this.play(stormy ? 'lightning' : b.form === FormId.Nevasca ? 'ice' : 'fire', x, 1, z, 4, distance(x, z));
+    }
+    this.shake = Math.max(this.shake, Math.min(1.2, 90 / (30 + distance(b.x, b.z))) * Math.max(0, 1 - b.time / 3));
+    if (b.time > 3.5) this.blast = null;
   }
 
   setLimit(n: number) {
@@ -159,6 +248,20 @@ export class Effects {
   play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number, dir?: { x: number; y: number; z: number }) {
     const shake = (v: number) => (this.shake = Math.min(1.2, this.shake + v * Math.max(0, 1 - distance / 60)));
     switch (kind) {
+      case 'omen':
+        // Em `s` vem o avatar.
+        this.omen = { x, z, form: s, time: 0 };
+        break;
+      case 'nova':
+        this.omen = null;
+        this.blast = { x, z, form: s, time: 0 };
+        this.glare = Math.max(this.glare, Math.max(0.25, 1 - distance / 220));
+        this.flash.position.set(x, 14, z);
+        this.flash.distance = 260;
+        this.flash.intensity = 9000;
+        this.glow.emit(x, 3, z, { count: 220, color: 0xffe0a0, size: 3, life: 1.2, speed: 45, gravity: 8, spread: 3 });
+        this.play('crater', x, 0, z, 14, distance);
+        break;
       case 'fire':
         this.glow.emit(x, y, z, { count: Math.ceil(16 * Math.min(s, 6)), color: 0xff6a1a, size: 0.9, life: 0.55, speed: s * 1.6, grow: 1.2, spread: 0.8 });
         this.glow.emit(x, y, z, { count: Math.ceil(6 * Math.min(s, 6)), color: 0xffd25a, size: 0.3, life: 0.7, speed: s * 2.2, gravity: 10 });
@@ -279,6 +382,11 @@ export class Effects {
         r.mesh.visible = true;
         this.soft.emit(x, Math.max(0.3, y), z, { count: Math.ceil(5 * s), color: 0xc7bba6, size: 1, life: 1.2, speed: s * 1.3, grow: 2, alpha: 0.55 });
         shake(s * 0.09);
+        // Terra e pedrisco levantados em roda.
+        for (let i = 0; i < Math.ceil(5 * s); i++) {
+          const a = Math.random() * Math.PI * 2;
+          this.soft.emit(x + Math.cos(a), 0.3, z + Math.sin(a), { count: 1, color: 0x7a6a58, size: 0.28, life: 1.1, speed: 1, gravity: 18, up: 4 + Math.random() * 6, push: { x: Math.cos(a) * s * 1.4, y: 0, z: Math.sin(a) * s * 1.4 } });
+        }
         break;
       }
       case 'crater': {
@@ -293,7 +401,9 @@ export class Effects {
     }
   }
 
-  update(dt: number) {
+  update(dt: number, distance: (x: number, z: number) => number = () => 30) {
+    this.animateOmen(dt);
+    this.animateBlast(dt, distance);
     this.soft.update(dt);
     this.glow.update(dt);
     for (const r of this.rings) {
@@ -304,7 +414,8 @@ export class Effects {
       r.mesh.material.opacity = Math.max(0, 1 - t) * 0.8;
       r.mesh.visible = r.life > 0;
     }
-    this.flash.intensity *= Math.exp(-9 * dt);
+    this.flash.intensity *= Math.exp(-(this.blast ? 3 : 9) * dt);
+    if (!this.blast) this.flash.distance = 60;
     this.shake *= Math.exp(-5 * dt);
   }
 }

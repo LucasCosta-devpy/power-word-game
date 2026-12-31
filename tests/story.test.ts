@@ -215,3 +215,29 @@ describe('gangues', () => {
     expect(broken).toBeGreaterThan(3);
   });
 });
+
+describe('poder supremo', () => {
+  const unleash = async (villainNearby: boolean) => {
+    const sim = await create();
+    sim.story.calm = true;
+    if (villainNearby) sim.threats.spawn(ThreatKind.Piro, 40, 0, 30)!.stun = 999;
+    events.length = 0;
+    run(sim, 1, { ultimatePressed: true, aimOrigin: { x: 0, y: 2, z: 36 }, aimDir: { x: 0, y: 0, z: -1 } });
+    run(sim, 60 * 4);
+    let broken = 0;
+    for (const e of events) if (e.t === 'broken') broken += e.ids.length;
+    return { sim, broken };
+  };
+
+  it('arrasa o bairro e transforma o herói em vilão', async () => {
+    const { sim, broken } = await unleash(false);
+    expect(broken).toBeGreaterThan(300);
+    expect(sim.fame).toBeLessThan(-45);
+  }, 120_000);
+
+  it('não conta contra a reputação quando é usado num combate', async () => {
+    const { sim, broken } = await unleash(true);
+    expect(broken).toBeGreaterThan(300);
+    expect(sim.fame).toBeGreaterThan(-20);
+  }, 120_000);
+});

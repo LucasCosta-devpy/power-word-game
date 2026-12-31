@@ -72,6 +72,7 @@ export class Input {
       if (e.code === 'KeyQ') this.edges.slamPressed = true;
       if (e.code === 'KeyR') this.edges.speedPressed = true;
       if (e.code === 'KeyG') this.edges.breathPressed = true;
+      if (e.code === 'KeyB') this.edges.ultimatePressed = true;
       if (e.code === 'Equal' || e.code === 'NumpadAdd') this.zoomBy(-1);
       if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.zoomBy(1);
     });

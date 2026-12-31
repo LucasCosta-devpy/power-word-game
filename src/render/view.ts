@@ -27,6 +27,9 @@ export class GameView {
   readonly camera = new THREE.PerspectiveCamera(68, 1, 0.5, 1500);
   private environment: Environment;
   private effects: Effects;
+  private scorches: { mesh: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>; age: number }[];
+  private scorch = 0;
+  private scorchWait = 0;
   private rubble: Rubble;
   private city!: City;
   private horizon!: Horizon;
@@ -70,6 +73,13 @@ export class GameView {
     this.shots.frustumCulled = false;
     this.scene.add(this.shots);
     this.threats = new ThreatViews(this.scene);
+    const mark = new THREE.CircleGeometry(0.16, 9);
+    this.scorches = Array.from({ length: 160 }, () => {
+      const mesh = new THREE.Mesh(mark, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+      mesh.visible = false;
+      this.scene.add(mesh);
+      return { mesh, age: 0 };
+    });
     // Dois feixes por olho: núcleo claro e halo vermelho.
     const tube = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
     for (const [color, opacity] of [[0xffe0c0, 1], [0xff2a12, 0.55]] as const) {
@@ -202,7 +212,40 @@ export class GameView {
       const width = (i < 2 ? 0.016 : 0.05) * (1 + Math.sin(time * 60 + i) * 0.18);
       mesh.scale.set(width, width, this.beamFrom.distanceTo(this.beamEnd));
     });
-    if (active) this.effects.trail(this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 0xff6a1f, 0.7);
+    if (active) {
+      this.effects.trail(this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 0xff6a1f, 0.7);
+      // Brasa e fumaça onde o raio encosta, e a marca que fica esfriando.
+      this.scorchWait -= 1;
+      if (this.scorchWait <= 0) {
+        this.scorchWait = 2;
+        this.effects.play('smoke', this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 0.5, 100);
+        if (Math.random() < 0.4) this.effects.play('spark', this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 1, 100);
+        const scorch = this.scorches[this.scorch++ % this.scorches.length]!;
+        scorch.mesh.position.copy(this.beamEnd).addScaledVector(this.beamFrom.sub(this.beamEnd).normalize(), 0.06);
+        scorch.mesh.lookAt(this.hero.root.position);
+        scorch.mesh.visible = true;
+        scorch.age = 0;
+      }
+    }
+  }
+
+  private cool(dt: number) {
+    for (const s of this.scorches) {
+      if (!s.mesh.visible) continue;
+      s.age += dt;
+      // De amarelo incandescente a fuligem.
+      const heat = Math.max(0, 1 - s.age / 2.5);
+      s.mesh.material.color.setRGB(0.05 + heat * 1.4, 0.03 + heat * heat * 0.7, 0.02 + heat * heat * 0.1);
+      s.mesh.material.opacity = Math.min(0.9, Math.max(0, 14 - s.age) / 4);
+      if (s.age > 14) s.mesh.visible = false;
+    }
+  }
+
+  /** Clarão do golpe supremo, para a tela; zera depois de lido. */
+  takeGlare() {
+    const g = this.effects.glare;
+    this.effects.glare = 0;
+    return g;
   }
 
   render(s: Float32Array, yaw: number, pitch: number, time: number, dt: number, zoom = 1) {
@@ -234,6 +277,7 @@ export class GameView {
     this.city.update(this.playerPos, speed > 90 ? 4 : speed > 30 ? 2 : 1);
     this.horizon.update(this.playerPos, dt);
     this.updateBeams(s, time);
+    this.cool(dt);
     this.updateShots(s);
     this.threats.update(s, time, dt);
     this.actors.update(s, this.camera.position, time, dt, this.aim);
@@ -288,7 +332,7 @@ export class GameView {
       this.camera.lookAt(this.playerPos.x, this.playerPos.y + 0.3, this.playerPos.z);
     }
 
-    this.effects.update(dt);
+    this.effects.update(dt, (x, z) => Math.hypot(x - this.playerPos.x, z - this.playerPos.z));
     this.rubble.update(dt);
     this.environment.follow(this.playerPos, this.camera.position, time, s[H.hour]!);
     this.renderer.render(this.scene, this.camera);

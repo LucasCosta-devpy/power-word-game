@@ -21,6 +21,7 @@ export interface PlayerHost {
   /** Poder do avatar na tecla V; devolve o fim do raio, se houver um. */
   primary(form: FormId, from: Vec3, dir: Vec3, dt: number): Vec3 | null;
   secondary(form: FormId, from: Vec3, dir: Vec3): void;
+  ultimate(form: FormId, from: Vec3, dir: Vec3): void;
   notifyPower(at: Vec3, radius: number): void;
   riderThrown(x: number, z: number): void;
 }
@@ -274,6 +275,10 @@ export class Player {
     if (input.breathPressed) {
       this.yaw = Math.atan2(aim.x, aim.z);
       this.host.secondary(this.form.id, eyes, dir);
+    }
+    if (input.ultimatePressed) {
+      this.yaw = Math.atan2(aim.x, aim.z);
+      this.host.ultimate(this.form.id, eyes, dir);
     }
   }
 

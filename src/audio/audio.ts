@@ -24,6 +24,8 @@ const SOUNDS: Partial<Record<FxKind, Burst[]>> = {
   portal: [{ freq: 700, type: 'bandpass', duration: 0.5, gain: 0.7, sweep: 3500 }],
   rock: [{ freq: 250, type: 'lowpass', duration: 0.5, gain: 1, sweep: 60 }],
   dark: [{ freq: 130, type: 'lowpass', duration: 0.4, gain: 0.7 }],
+  omen: [{ freq: 150, type: 'bandpass', duration: 1.4, gain: 1.4, sweep: 2600 }],
+  nova: [{ freq: 2400, type: 'lowpass', duration: 0.3, gain: 2 }, { freq: 160, type: 'lowpass', duration: 3, gain: 2.4, sweep: 24 }, { freq: 700, type: 'bandpass', duration: 2.2, gain: 0.8, sweep: 90 }],
 };
 
 const ENGINES = 6;
@@ -238,7 +240,7 @@ export class Sfx {
     const bursts = SOUNDS[kind];
     // Evita dezenas de sons iguais no mesmo instante.
     if (!this.ctx || !bursts || !this.throttle(kind, 0.07)) return;
-    const at = this.place(x, y, z, 22);
+    const at = this.place(x, y, z, kind === 'omen' || kind === 'nova' ? 160 : 22);
     if (at.gain < 0.02) return;
     for (const b of bursts) this.burst(b, at.gain, at.pan);
   }

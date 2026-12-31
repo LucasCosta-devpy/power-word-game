@@ -3,7 +3,7 @@
  * Não depende de DOM nem de Three.js: roda no worker e nos testes.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { DEBRIS_MAX, DT, LIFE_RADIUS, MAX_SHOTS, MAX_THREATS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
+import { DEBRIS_MAX, CATACLYSM_RADIUS, DT, PITCH, LIFE_RADIUS, MAX_SHOTS, MAX_THREATS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
 import { add, distance, normalize, scale, sub, type Vec3 } from '../shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, EDGE_KEYS, FALLEN_AT, FALLEN_STRIDE, H,
@@ -15,7 +15,7 @@ import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldg
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
 import { DebrisPool } from './debris';
-import { Destruction } from './destruction';
+import { Destruction, chunkId } from './destruction';
 import { Pedestrians } from './pedestrians';
 import { Player } from './player';
 import { Powers } from './powers';
@@ -60,6 +60,8 @@ export class Simulation {
   hour = 9;
   fame = 0;
   private foughtAt = -10_000;
+  /** Onda do poder supremo, que se abre aos poucos. */
+  private blast: { x: number; z: number; radius: number; walls: number } | null = null;
 
   private constructor(R: Rapier, world: RAPIER.World, readonly seed: number) {
     this.ctx = { R, world, rng: createRng(seed ^ 0x9e3779b9), registry: new Map(), events: [] };
@@ -102,6 +104,7 @@ export class Simulation {
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       sweep: (p, v, r) => this.sweep(p, v, r, true),
       primary: (form, from, dir, dt) => this.powers.primary(form, from, dir, dt),
+      ultimate: (form, from, dir) => this.powers.ultimate(form, from, dir),
       secondary: (form, from, dir) => this.powers.secondary(form, from, dir),
       notifyPower: (at, r) => this.pedestrians.notify(at, r, 'power'),
       riderThrown: (x, z) => this.riderThrown(x, z),
@@ -113,6 +116,7 @@ export class Simulation {
     this.powers = new Powers(this.ctx, {
       player: this.player, debris: this.debris, vehicles: this.vehicles, props: this.props, shots: this.shots,
       beam: (from, dir) => this.beam(from, dir),
+      cataclysm: (at) => { this.blast = { x: at.x, z: at.z, radius: 0, walls: 0 }; },
       breath: (from, dir) => this.breath(from, dir),
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       impact: (c, r, p, d) => this.impact(c, r, p, d),
@@ -547,6 +551,58 @@ export class Simulation {
     this.animals.scare(center, 50);
   }
 
+  /** Varre o anel que a onda acabou de alcançar: nada de pé resiste no miolo. */
+  private updateBlast() {
+    const b = this.blast;
+    if (!b || this.stepCount % 4 !== 0) return;
+    const inner = b.radius;
+    b.radius = Math.min(CATACLYSM_RADIUS, b.radius + 3);
+    const { rng } = this.ctx;
+    const inRing = (x: number, z: number) => {
+      const d = Math.hypot(x - b.x, z - b.z);
+      return d >= inner && d < b.radius ? d : -1;
+    };
+    const outward = (x: number, z: number, strength: number): Vec3 => {
+      const n = normalize({ x: x - b.x, y: 0, z: z - b.z });
+      return { x: n.x * strength, y: strength * 0.5, z: n.z * strength };
+    };
+    for (const def of this.blocks.values()) {
+      if (Math.hypot(def.i * PITCH + PITCH / 2 - b.x, def.j * PITCH + PITCH / 2 - b.z) > b.radius + PITCH) continue;
+      for (const c of def.chunks) {
+        const d = inRing(c.x, c.z);
+        // Nas bordas sobram ruínas.
+        if (d < 0 || !rng.chance(Math.min(1, 2.6 * (1 - d / CATACLYSM_RADIUS) + 0.1))) continue;
+        if (this.destruction.damage(chunkId(def.key, c.id), 1e4, outward(c.x, c.z, 11))) b.walls++;
+      }
+    }
+    this.vehicles.slots.forEach((car, i) => {
+      if (!car || car.held) return;
+      const at = car.body.translation();
+      if (inRing(at.x, at.z) < 0) return;
+      this.vehicles.wake(i, this.traffic);
+      car.body.applyImpulse(scale(outward(at.x, at.z, 24), car.body.mass()), true);
+      this.vehicles.damage(i, 90, { x: b.x, y: 1, z: b.z });
+      car.prevVel = { ...car.body.linvel() };
+    });
+    this.pedestrians.slots.forEach((p, i) => {
+      if (!p || inRing(p.x, p.z) < 0) return;
+      const v = outward(p.x, p.z, 9);
+      this.pedestrians.knock(i, v.x, v.z, true);
+    });
+    for (const t of this.threats.list) if (inRing(t.x, t.z) >= 0) this.threats.damage(t, 900);
+    for (const e of queryBall(this.ctx, { x: b.x, y: 1, z: b.z }, b.radius)) {
+      if (e.type === 'prop') {
+        const at = this.props.position(e.i);
+        if (at && inRing(at.x, at.z) >= 0) this.props.topple(e.i, outward(at.x, at.z, 20));
+      }
+    }
+    if (b.radius < CATACLYSM_RADIUS) return;
+    this.attackedAt = this.stepCount;
+    this.blame(Math.min(70, b.walls * 0.035));
+    this.pedestrians.notify({ x: b.x, y: 0, z: b.z }, CATACLYSM_RADIUS * 2, 'explosion');
+    this.blast = null;
+  }
+
   /** Objetos rápidos quebram paredes antes de o motor resolver a colisão. */
   private sweepProjectiles() {
     const hazards: { x: number; y: number; z: number; vx: number; vz: number; r: number }[] = [];
@@ -595,6 +651,7 @@ export class Simulation {
     this.destruction.update();
     this.shots.update(DT);
     this.powers.update(DT);
+    this.updateBlast();
     this.threats.update(DT, this.stepCount);
     this.story.update(DT);
     if (this.stepCount % 30 === 0) {

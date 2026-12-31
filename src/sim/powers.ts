@@ -26,6 +26,7 @@ export interface PowerHost {
   /** Posições de inimigos próximos, para poderes que perseguem. */
   targets(from: Vec3, radius: number): Vec3[];
   knockPeople(center: Vec3, radius: number, strength: number): void;
+  cataclysm(center: Vec3): void;
 }
 
 interface Zone { kind: 'tornado' | 'well' | 'frost'; x: number; y: number; z: number; vx: number; vz: number; ttl: number; tick: number }
@@ -34,6 +35,9 @@ export class Powers {
   private zones: Zone[] = [];
   private wait = 0;
   private special = 0;
+  /** Recarga do poder supremo e o golpe que está a caminho. */
+  private rest = 0;
+  private doom: { at: Vec3; delay: number; form: FormId } | null = null;
   private spikes: { at: Vec3; delay: number }[] = [];
 
   constructor(private ctx: SimContext, private host: PowerHost) {}
@@ -138,6 +142,25 @@ export class Powers {
     return null;
   }
 
+  /** B: o golpe que arrasa um bairro. Avisa antes de cair. */
+  ultimate(form: FormId, from: Vec3, dir: Vec3) {
+    const p = this.host.player;
+    if (this.rest > 0 || p.energy < 80) {
+      const text = this.rest > 0 ? `Poder supremo recarregando: ${Math.ceil(this.rest)} s` : 'Energia insuficiente para o poder supremo.';
+      this.ctx.events.push({ t: 'toast', text });
+      return;
+    }
+    p.energy -= 80;
+    this.rest = 25;
+    const aim = this.aimPoint(from, dir, 140);
+    // Nunca em cima do próprio herói.
+    const flat = normalize({ x: dir.x, y: 0, z: dir.z });
+    const gap = Math.max(28, Math.hypot(aim.x - p.pos.x, aim.z - p.pos.z));
+    const at = { x: p.pos.x + flat.x * gap, y: 0.5, z: p.pos.z + flat.z * gap };
+    this.doom = { at, delay: 1.4, form };
+    this.fx('omen', at, form);
+  }
+
   /** G. */
   secondary(form: FormId, from: Vec3, dir: Vec3) {
     const h = this.host;
@@ -215,6 +238,12 @@ export class Powers {
   update(dt: number) {
     this.wait -= dt;
     this.special -= dt;
+    this.rest -= dt;
+    if (this.doom && (this.doom.delay -= dt) <= 0) {
+      this.fx('nova', this.doom.at, this.doom.form);
+      this.host.cataclysm(this.doom.at);
+      this.doom = null;
+    }
     for (let i = this.spikes.length - 1; i >= 0; i--) {
       const s = this.spikes[i]!;
       if ((s.delay -= dt) > 0) continue;
