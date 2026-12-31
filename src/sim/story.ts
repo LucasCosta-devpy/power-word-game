@@ -10,7 +10,7 @@ import { cityPopulation, fullName, type Person } from '../shared/society';
 import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
 import { THREATS, ThreatKind, ThreatState, isGang, isLaw, isTransport } from '../shared/threats';
-import { ChunkKind, isCity, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
+import { ChunkKind, isCity, isMoon, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
 import { chunkId } from './destruction';
@@ -649,6 +649,13 @@ export class Story {
   }
 
   update(dt: number) {
+    // Na Lua não há polícia nem ladrão: quem chega lá está limpo.
+    if (isMoon(blockIndex(this.host.player.pos.z))) {
+      this.heat = 0;
+      if (this.mission) this.updateMission(dt);
+      if (this.host.threats.list.some((t) => isLaw(t.kind))) this.dismiss('A polícia ficou na Terra.');
+      return;
+    }
     if (this.mission) this.updateMission(dt);
     this.updateIncidents(dt);
     this.updateEvent(dt);

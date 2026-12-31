@@ -24,7 +24,7 @@ export interface ChunkDef {
   face: number;
 }
 
-export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola' | 'marco' | 'galpao' | 'obra' | 'ponte';
+export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola' | 'marco' | 'galpao' | 'obra' | 'ponte' | 'modulo';
 
 /** Trecho vertical com a mesma planta: os recuos dos arranha-céus. */
 export interface Tier { nx: number; nz: number; from: number; to: number }
@@ -100,6 +100,10 @@ export const MOON = 32;
 export const isMoon = (j: number) => Math.abs(macroOf(j) - MOON) <= 2;
 
 export type Terrain = 'rio' | 'mar' | 'montanha' | 'lua';
+
+/** Centro da base lunar: um campo de pouso cercado de módulos. */
+export const MOON_BASE = { x: blockCenter(0), z: blockCenter(MOON * MACRO) };
+export const isBase = (i: number, j: number) => Math.abs(i) <= 1 && Math.abs(j - MOON * MACRO) <= 1;
 
 /** Cada país tem mar ao sul, um rio de norte a sul e uma serra a oeste. */
 export function terrainOf(i: number, j: number): Terrain | null {
@@ -210,6 +214,7 @@ function districtOf(seed: number, i: number, j: number): BlockKind {
   const lj = localOf(j);
   const rng = blockRng(seed, i, j, 0x2c1b3c6d);
   const terrain = terrainOf(i, j);
+  if (terrain === 'lua' && isBase(i, j)) return 'base';
   if (terrain) return terrain;
   if (!isCity(i, j)) {
     const r = rng.next();
@@ -312,7 +317,13 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
     add(-6, -4, 6, 6, rng.int(6, 14), 'obra', 0xb9b4aa);
   } else if (kind === 'hospital') add(0, 0, 8, 5, 5, 'hospital', 0xf1f4f5);
   else if (kind === 'escola') add(0, -6, 8, 4, 2, 'escola', 0xe0a057);
-  else if (kind === 'fazenda') {
+  else if (kind === 'base') {
+    // O quarteirão do meio é o campo de pouso.
+    if (i !== 0 || j !== MOON * MACRO) {
+      add(-7, -6, 3, 3, 2, 'modulo', 0xf4f6f8);
+      add(8, 7, 4, 2, rng.int(1, 3), 'modulo', 0xdbe4ee);
+    }
+  } else if (kind === 'fazenda') {
     add(-9, -9, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
     add(7.5, -9, 4, 3, 2, 'galpao', 0xb23b2e);
     add(15, -1, 1, 1, 4, 'galpao', 0xb9bec4);
@@ -475,6 +486,8 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
   } else if (kind === 'industria') block.people = 3;
   else if (kind === 'obra') {
     for (let k = 0; k < 3; k++) prop(PropType.Hydrant, 8 + rng.range(-3, 3), 8 + rng.range(-5, 5));
+    block.people = 4;
+  } else if (kind === 'base') {
     block.people = 4;
   } else if (kind === 'rio' || kind === 'mar' || kind === 'montanha' || kind === 'lua') {
     // Água, rocha e poeira lunar: nada plantado.

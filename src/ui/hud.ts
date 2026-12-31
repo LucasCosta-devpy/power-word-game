@@ -110,15 +110,17 @@ export class Hud {
     const theme = THEMES[themeAt(x, z)]!;
     const city = isCity(blockIndex(x), blockIndex(z));
     const terrain = terrainOf(blockIndex(x), blockIndex(z));
-    const region = terrain === 'mar' ? 'Mar' : terrain === 'rio' ? 'Rio' : terrain === 'montanha' ? 'Serra' : terrain === 'lua' ? 'Base Lunar' : city ? theme.city : 'Interior';
-    const place = `${theme.country}|${region}`;
+    const moon = terrain === 'lua';
+    const region = terrain === 'mar' ? 'Mar' : terrain === 'rio' ? 'Rio' : terrain === 'montanha' ? 'Serra' : moon ? 'Base Lunar' : city ? theme.city : 'Interior';
+    const place = `${moon ? 'Lua' : theme.country}|${region}`;
+    $('compass').hidden = moon;
     if (place !== this.place) {
       this.place = place;
-      $('place-country').textContent = theme.country;
+      $('place-country').textContent = moon ? 'Lua' : theme.country;
       $('place-city').textContent = region;
       const banner = $('banner');
-      banner.querySelector('b')!.textContent = city ? theme.city : theme.country;
-      banner.querySelector('span')!.textContent = city ? theme.country : 'Estrada';
+      banner.querySelector('b')!.textContent = moon ? 'Base Lunar' : city ? theme.city : theme.country;
+      banner.querySelector('span')!.textContent = moon ? 'Lua' : city ? theme.country : 'Estrada';
       banner.classList.add('on');
       clearTimeout(this.bannerTimer);
       this.bannerTimer = window.setTimeout(() => banner.classList.remove('on'), 3400);
@@ -300,7 +302,8 @@ export class Hud {
     const theme = THEMES[info.theme]!;
     $('orbit-altitude').textContent = `${info.altitudeKm.toLocaleString('pt-BR')} km de altitude`;
     $('orbit-over').textContent = `Sobre ${theme.country}`;
-    $('orbit-hint').innerHTML = info.canLand ? `Segure <kbd>C</kbd> para mergulhar em ${theme.city}` : '<kbd>C</kbd> descer até o fim para mergulhar';
+    $('orbit-hint').innerHTML = info.lunar > 0.02 ? 'Rumo à Lua…' : info.canLand ? `Segure <kbd>C</kbd> para mergulhar em ${theme.city}`
+      : info.canReachMoon ? 'Continue segurando <kbd>Espaço</kbd> para ir até a Lua' : '<kbd>C</kbd> desce até o país · <kbd>Espaço</kbd> sobe rumo à Lua';
     const labels = $('globe-labels').children;
     info.labels.forEach((label, i) => {
       const el = labels[i] as HTMLElement | undefined ?? $('globe-labels').appendChild(document.createElement('div'));

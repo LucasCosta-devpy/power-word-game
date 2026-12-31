@@ -3,7 +3,7 @@ import { MACRO, PITCH, blockCenter, blockIndex } from '../shared/constants';
 import { ANIMALS_AT, H, PEDS_AT, PED_STRIDE, PedState, SNAPSHOT_LENGTH, THREATS_AT, THREAT_STRIDE, type Incident } from '../shared/protocol';
 import { THEMES } from '../shared/themes';
 import { isGang, isHostile, isLaw, ThreatKind } from '../shared/threats';
-import { isCity, isMoon, roadH, roadV, terrainOf, themeOf } from '../shared/worldgen';
+import { MOON_BASE, isBase, isCity, isMoon, roadH, roadV, terrainOf, themeOf } from '../shared/worldgen';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -17,8 +17,8 @@ function ground(i: number, j: number): string {
   if (terrain === 'mar') return '#1f6f96';
   if (terrain === 'rio') return '#2a89b5';
   if (terrain === 'montanha') return '#8a8272';
-  if (terrain === 'lua') return '#9a9ca2';
-  return isCity(i, j) ? '#4a5263' : '#4f7a46';
+  if (terrain === 'lua') return isBase(i, j) ? '#c4c9d2' : '#7c7f86';
+  return isCity(i, j) ? '#3b4252' : '#4f7a46';
 }
 
 /** Posições que o mapa mostra, tiradas do último estado da simulação. */
@@ -86,11 +86,12 @@ export class WorldMap {
         const [x, z] = [i * PITCH - px, j * PITCH - pz];
         c.fillStyle = ground(i, j);
         c.fillRect(x, z, PITCH + 0.6, PITCH + 0.6);
-        c.fillStyle = '#1c2029';
+        c.fillStyle = '#aab1bf';
         if (roadV(i, j)) c.fillRect(x - 5, z, 10, PITCH);
         if (roadH(i, j)) c.fillRect(x, z - 5, PITCH, 10);
       }
     }
+    if (isMoon(bj)) this.dome(c, MOON_BASE.x - px, MOON_BASE.z - pz, 100, 2.5 / scale);
     for (const d of dots(s)) this.dot(c, d.x - px, d.z - pz, d.size / scale, d.color);
     c.restore();
 
@@ -106,7 +107,8 @@ export class WorldMap {
     };
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    for (const e of this.incidents) {
+    const events = isMoon(bj) ? [] : this.incidents;
+    for (const e of events) {
       const [x, y, far] = place(e.x, e.z);
       c.globalAlpha = far ? 0.65 : 1;
       c.font = `${far ? 11 : 15}px system-ui`;
@@ -133,6 +135,16 @@ export class WorldMap {
     c.beginPath();
     c.arc(x, y, r, 0, Math.PI * 2);
     c.fill();
+  }
+
+  private dome(c: CanvasRenderingContext2D, x: number, y: number, r: number, width: number) {
+    c.save();
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.lineWidth = width;
+    c.strokeStyle = '#3fa9ff';
+    c.stroke();
+    c.restore();
   }
 
   private arrow(c: CanvasRenderingContext2D, x: number, y: number, angle: number) {
@@ -180,7 +192,14 @@ export class WorldMap {
       c.strokeText(text, x, y);
       c.fillText(text, x, y);
     };
-    if (moon) label('LUA · BASE EM CONSTRUÇÃO', size / 2, 22, 'bold 16px system-ui');
+    if (moon) {
+      const [x, y] = at(MOON_BASE.x, MOON_BASE.z);
+      this.dome(c, x, y, (100 / PITCH) * cell, 2);
+      c.lineWidth = 3;
+      c.strokeStyle = 'rgba(0,0,0,0.7)';
+      label('LUA · BASE EM CONSTRUÇÃO', size / 2, 22, 'bold 16px system-ui');
+      label('Domo', x, y - (100 / PITCH) * cell - 10, 'bold 12px system-ui');
+    }
     else {
       for (let a = -1; a <= 1; a++) {
         for (let b = -1; b <= 1; b++) {
@@ -195,7 +214,8 @@ export class WorldMap {
       const [x, y] = at(d.x, d.z);
       this.dot(c, x, y, d.size * 0.8, d.color);
     }
-    for (const e of this.incidents) {
+    const events = moon ? [] : this.incidents;
+    for (const e of events) {
       const [x, y] = at(e.x, e.z);
       label(ICONS[e.kind][0], x, y, '18px system-ui');
     }
@@ -206,7 +226,7 @@ export class WorldMap {
     const [x, y] = at(px, pz);
     this.arrow(c, x, y, Math.PI - yaw);
 
-    const list = this.incidents.map((e) => {
+    const list = events.map((e) => {
       const theme = THEMES[themeOf(blockIndex(e.x), blockIndex(e.z))]!;
       return `<li>${ICONS[e.kind][0]} ${ICONS[e.kind][1]} em ${theme.city} <b>${(Math.hypot(e.x - px, e.z - pz) / 1000).toFixed(1).replace('.', ',')} km</b></li>`;
     }).join('');

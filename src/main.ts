@@ -11,7 +11,7 @@ import {
 } from './shared/protocol';
 import { MissionId } from './shared/missions';
 import { findPerson, fullName } from './shared/society';
-import { isCity } from './shared/worldgen';
+import { isCity, isMoon } from './shared/worldgen';
 import { Hud } from './ui/hud';
 import { WorldMap } from './ui/map';
 import './style.css';
@@ -264,7 +264,8 @@ function frame(now: number) {
     if (playing) send({ t: 'input', input: emptyInput() });
     if (landing) {
       diving = { ...landing, time: 0 };
-      send({ t: 'travel', to: { x: landing.x, y: SPACE_ALT - 100, z: landing.z } });
+      // Na Lua o herói chega baixo, já sobre o domo.
+      send({ t: 'travel', to: { x: landing.x, y: isMoon(blockIndex(landing.z)) ? 130 : SPACE_ALT - 100, z: landing.z } });
       input.pitch = -0.75;
       input.yaw = Math.PI;
     }
@@ -284,8 +285,10 @@ function frame(now: number) {
   }
   // Escurece aos poucos na saída da atmosfera e clareia na reentrada.
   const leaving = view.orbit.active ? 0 : THREE.MathUtils.smoothstep(s[H.py]!, SPACE_ALT - 40, SPACE_ALT) * (diving ? 0 : 1);
-  const arriving = view.orbit.active ? THREE.MathUtils.smoothstep(view.orbit.info.dive, 0.6, 1) : 0;
-  $('fade').style.background = blinded ? '#fff1d6' : diving || arriving > 0 ? '#dcebfa' : '#04081a';
+  const moonTrip = view.orbit.active ? THREE.MathUtils.smoothstep(view.orbit.info.lunar, 0.6, 1) : 0;
+  const arriving = view.orbit.active ? Math.max(THREE.MathUtils.smoothstep(view.orbit.info.dive, 0.6, 1), moonTrip) : 0;
+  const skyward = diving ? !isMoon(blockIndex(diving.z)) : arriving > 0 && moonTrip === 0;
+  $('fade').style.background = blinded ? '#fff1d6' : skyward ? '#dcebfa' : '#04081a';
   $('fade').style.opacity = String(Math.max(flash, leaving, arriving));
   if (view.orbit.active) return;
 

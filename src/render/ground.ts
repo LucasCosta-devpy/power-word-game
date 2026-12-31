@@ -39,6 +39,36 @@ function mountain(k: Kit, def: BlockDef, grass: number) {
   }
 }
 
+/** Poeira cinza, crateras com borda clara e pedras soltas. */
+function regolith(k: Kit, def: BlockDef) {
+  const rng = createRng((def.key ^ 0x1a2b) >>> 0);
+  const flat = (x: number, z: number, w: number, d: number, color: number, lift: number) =>
+    k.quad([[x - w / 2, lift, z + d / 2], [x + w / 2, lift, z + d / 2], [x + w / 2, lift, z - d / 2], [x - w / 2, lift, z - d / 2]], color, K.concrete + FIXED);
+  const half = PITCH / 2;
+  flat(0, 0, PITCH, PITCH, 0x8d9096, 0);
+  for (let n = 0; n < 6; n++) {
+    const r = rng.range(1.2, 6);
+    const [x, z] = [rng.range(-half + r, half - r), rng.range(-half + r, half - r)];
+    k.add(new THREE.CircleGeometry(r, 18).rotateX(-Math.PI / 2).translate(x, 0.02 + n * 0.002, z), 0x6d7076, K.concrete + FIXED);
+    k.add(new THREE.TorusGeometry(r, r * 0.09, 5, 22).rotateX(Math.PI / 2).translate(x, 0.02, z), 0xa9acb2, K.concrete + FIXED);
+  }
+  for (let n = 0; n < 16; n++) k.add(new THREE.IcosahedronGeometry(rng.range(0.15, 0.7), 0).translate(rng.range(-22, 22), 0.15, rng.range(-22, 22)), 0x77797f, K.concrete + FIXED);
+  if (def.kind !== 'base') return;
+  // Passarelas entre os módulos; no centro, a marca do campo de pouso.
+  flat(0, 0, PITCH, 3, 0xc3c8d0, 0.05);
+  flat(0, 0, 3, PITCH, 0xc3c8d0, 0.052);
+  if (!def.buildings.length) {
+    k.add(new THREE.CircleGeometry(12, 40).rotateX(-Math.PI / 2).translate(0, 0.07, 0), 0x4b505c, K.concrete + FIXED);
+    k.add(new THREE.TorusGeometry(10, 0.25, 4, 48).rotateX(Math.PI / 2).translate(0, 0.09, 0), 0xf2c94c, K.paint + FIXED);
+  } else {
+    // Painéis solares.
+    for (let n = 0; n < 4; n++) {
+      k.box(10 + n * 3.2, 1.1, -12, 2.8, 0.1, 1.8, 0x1f3566, K.darkGlass + FIXED);
+      k.box(10 + n * 3.2, 0.55, -12, 0.14, 1.1, 0.14, 0xb9bec4, K.metal + FIXED);
+    }
+  }
+}
+
 export function groundKit(def: BlockDef): Kit {
   const k = new Kit();
   const rng = createRng(def.key >>> 0);
@@ -77,6 +107,10 @@ export function groundKit(def: BlockDef): Kit {
   const roadOrGrass = (road: boolean, x0: number, x1: number, z0: number, z1: number) => flat(x0, x1, z0, z1, road ? ASPHALT : wet ? WATER : grass, road ? K.concrete : wet ? K.water : K.plaster);
   if (def.kind === 'montanha') {
     mountain(k, def, grass);
+    return k;
+  }
+  if (def.kind === 'lua' || def.kind === 'base') {
+    regolith(k, def);
     return k;
   }
   roadOrGrass(west, -OUT, -IN, -IN, IN);

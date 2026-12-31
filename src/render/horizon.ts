@@ -126,7 +126,7 @@ export class Horizon {
             if (h > 44) this.put(this.peaks, blockCenter(i), h * 0.8, blockCenter(j), PITCH * 0.28, h * 0.37, PITCH * 0.28, this.color.setHex(0xeef2f6));
             continue;
           }
-          if (layout.kind === 'rio' || layout.kind === 'mar' || layout.kind === 'lua') {
+          if (layout.kind === 'rio' || layout.kind === 'mar' || layout.kind === 'lua' || layout.kind === 'base') {
             layout.buildings.forEach((plan, n) => this.building(plan, layout.theme, this.city.standing(blockKey(i, j), n)));
             continue;
           }

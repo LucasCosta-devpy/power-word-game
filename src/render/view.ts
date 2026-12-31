@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MAX_SHOTS, PITCH, PLAYER_FEET } from '../shared/constants';
 import { H, PlayerMode, SHOTS_AT, SHOT_STRIDE, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
-import { SPAWN, isWater, terrainHeight } from '../shared/worldgen';
+import { MOON_BASE, SPAWN, isMoon, isWater, terrainHeight } from '../shared/worldgen';
 import { Actors } from './actors';
 import { City } from './city';
 import { Effects } from './effects';
@@ -20,6 +20,26 @@ export const QUALITY = {
   medium: { pixelRatio: 1, shadows: 2048, particles: 2000, radius: 3, detail: 52, horizon: 28 },
   high: { pixelRatio: 1.5, shadows: 4096, particles: 3200, radius: 5, detail: 90, horizon: 38 },
 } as const;
+
+/** O domo geodésico da base lunar: vidro quase invisível e a armação. */
+function moonDome() {
+  const group = new THREE.Group();
+  const shell = new THREE.IcosahedronGeometry(100, 3);
+  const edges = new THREE.EdgesGeometry(shell);
+  const all = edges.getAttribute('position') as THREE.BufferAttribute;
+  const top: number[] = [];
+  for (let n = 0; n < all.count; n += 2) {
+    if (all.getY(n) < 0 || all.getY(n + 1) < 0) continue;
+    for (const k of [n, n + 1]) top.push(all.getX(k), all.getY(k), all.getZ(k));
+  }
+  const frame = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(top, 3));
+  group.add(new THREE.LineSegments(frame, new THREE.LineBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.55 })));
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(99.5, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x6fb8ff, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false })));
+  group.position.set(MOON_BASE.x, 0, MOON_BASE.z);
+  group.visible = false;
+  return group;
+}
 
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
@@ -51,6 +71,7 @@ export class GameView {
   readonly aim = new THREE.Vector3(0, 0, -1);
   private eye = new THREE.Vector3();
   readonly orbit = new Orbit();
+  private dome = moonDome();
   private beams: THREE.Mesh[] = [];
   private beamEnd = new THREE.Vector3();
   private beamFrom = new THREE.Vector3();
@@ -71,7 +92,7 @@ export class GameView {
     this.shots.setColorAt(0, this.shotColor.set(0xffffff));
     this.shots.count = 0;
     this.shots.frustumCulled = false;
-    this.scene.add(this.shots);
+    this.scene.add(this.shots, this.dome);
     this.threats = new ThreatViews(this.scene);
     const mark = new THREE.CircleGeometry(0.16, 9);
     this.scorches = Array.from({ length: 160 }, () => {
@@ -342,7 +363,9 @@ export class GameView {
 
     this.effects.update(dt, (x, z) => Math.hypot(x - this.playerPos.x, z - this.playerPos.z));
     this.rubble.update(dt);
-    this.environment.follow(this.playerPos, this.camera.position, time, s[H.hour]!);
+    const moon = isMoon(Math.floor(this.playerPos.z / PITCH));
+    this.dome.visible = moon;
+    this.environment.follow(this.playerPos, this.camera.position, time, s[H.hour]!, moon);
     this.renderer.render(this.scene, this.camera);
   }
 }

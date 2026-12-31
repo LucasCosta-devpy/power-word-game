@@ -3,12 +3,12 @@
  * estrelas. O herói sobrevoa o globo e escolhe onde descer.
  */
 import * as THREE from 'three';
-import { MACRO, PLAYER_FEET, blockCenter } from '../shared/constants';
+import { MACRO, PITCH, PLAYER_FEET, blockCenter } from '../shared/constants';
 import { clamp, lerp } from '../shared/math';
 import { PlayerMode, type InputState } from '../shared/protocol';
 import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
-import { themeAt } from '../shared/worldgen';
+import { MOON_BASE, SPAWN, isMoon, themeAt } from '../shared/worldgen';
 import { cloudTexture, earthTexture } from './earth';
 import { Hero } from './hero';
 
@@ -37,6 +37,30 @@ function glow(radius: number, side: THREE.Side, color: number, fragment: string)
   );
 }
 
+/** A Lua vista de longe: cinza com manchas de cratera. */
+function cratered(radius: number) {
+  const geometry = new THREE.IcosahedronGeometry(radius, 24);
+  const rng = createRng(11);
+  const craters = Array.from({ length: 60 }, () => ({
+    at: new THREE.Vector3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).normalize(),
+    size: rng.range(0.05, 0.3),
+  }));
+  const position = geometry.getAttribute('position');
+  const colors = new Float32Array(position.count * 3);
+  const v = new THREE.Vector3();
+  for (let n = 0; n < position.count; n++) {
+    v.fromBufferAttribute(position, n).normalize();
+    let shade = 0.42;
+    for (const c of craters) {
+      const d = v.distanceTo(c.at) / c.size;
+      if (d < 1) shade *= d > 0.8 ? 1.25 : 0.82;
+    }
+    colors.fill(Math.min(0.75, shade), n * 3, n * 3 + 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
 export interface OrbitInfo {
   altitudeKm: number;
   /** País sob o herói (índice do mais próximo). */
@@ -44,6 +68,9 @@ export interface OrbitInfo {
   canLand: boolean;
   /** Andamento do mergulho de volta, de 0 a 1. */
   dive: number;
+  /** No alto da órbita dá para seguir até a Lua; 0 a 1 é o andamento da viagem. */
+  canReachMoon: boolean;
+  lunar: number;
   labels: { text: string; x: number; y: number; visible: boolean; target: boolean }[];
 }
 
@@ -51,7 +78,7 @@ export class Orbit {
   active = false;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
-  readonly info: OrbitInfo = { altitudeKm: 0, theme: 0, canLand: false, dive: 0, labels: THEMES.map((t) => ({ text: `${t.city}, ${t.country}`, x: 0, y: 0, visible: false, target: false })) };
+  readonly info: OrbitInfo = { altitudeKm: 0, theme: 0, canLand: false, dive: 0, canReachMoon: false, lunar: 0, labels: THEMES.map((t) => ({ text: `${t.city}, ${t.country}`, x: 0, y: 0, visible: false, target: false })) };
   private globe = new THREE.Group();
   private clouds: THREE.Mesh;
   private holder = new THREE.Group();
@@ -67,6 +94,8 @@ export class Orbit {
   private drift = new THREE.Vector3();
   private sink = 0;
   private dive = 0;
+  private lunar = 0;
+  private satellite = new THREE.Mesh(cratered(30), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
   private air = { wind: new THREE.Vector3(), gravity: new THREE.Vector3(), floor: -Infinity };
   private facing = new THREE.Quaternion();
 
@@ -103,6 +132,9 @@ export class Orbit {
     // Luz própria do herói, curta o bastante para não alcançar o planeta.
     this.scene.add(sun, new THREE.AmbientLight(0x6f86b8, 0.55), this.lamp);
 
+    this.satellite.position.set(230, 150, -330);
+    this.scene.add(this.satellite);
+
     this.hero = new Hero(this.holder);
     this.scene.add(this.holder);
   }
@@ -125,6 +157,8 @@ export class Orbit {
 
   /** Sai da atmosfera sobre o país em que o herói estava. */
   enter(x: number, z: number) {
+    // Voltando da Lua, o ponto de partida é a primeira cidade.
+    if (isMoon(Math.floor(z / PITCH))) [x, z] = [SPAWN.x, SPAWN.z];
     this.active = true;
     this.origin = { x, z, theme: themeAt(x, z) };
     [this.lon, this.lat] = CITY_GEO[this.origin.theme]!;
@@ -132,6 +166,7 @@ export class Orbit {
     this.age = 0;
     this.dive = 0;
     this.info.dive = 0;
+    this.lunar = 0;
     this.drift.set(0, 0, 0);
     this.sink = 0;
   }
@@ -175,6 +210,10 @@ export class Orbit {
     const a = (Math.PI / 2) * t;
     c.up.set(0, Math.sin(a), Math.cos(a));
     const target = new THREE.Vector3(0, lerp(52, 0, t), lerp(84, 0, t));
+    // Na viagem à Lua a câmera vira para ela e se aproxima.
+    const trip = this.lunar * this.lunar * (3 - 2 * this.lunar);
+    c.position.lerp(this.satellite.position, trip * 0.82);
+    target.lerp(this.satellite.position, Math.min(1, trip * 2));
     const plunge = this.dive * this.dive;
     c.position.lerp(target, plunge * 0.36);
     c.lookAt(target);
@@ -213,7 +252,7 @@ export class Orbit {
       const facing = p.clone().normalize().dot(c.position.clone().sub(p).normalize()) > 0.08;
       p.project(c);
       const label = this.info.labels[i]!;
-      label.visible = facing && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+      label.visible = facing && this.lunar < 0.05 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
       label.x = (p.x * 0.5 + 0.5) * window.innerWidth;
       label.y = (-p.y * 0.5 + 0.5) * window.innerHeight;
       label.target = i === theme;
@@ -222,6 +261,16 @@ export class Orbit {
     if (this.info.canLand && input?.down && this.dive === 0) this.dive = 1e-4;
     if (this.dive > 0) this.dive = Math.min(1, this.dive + dt / 1.4);
     this.info.dive = this.dive;
+    // Continuar subindo lá do alto leva até a Lua.
+    this.info.canReachMoon = this.height >= 0.999;
+    if (this.info.canReachMoon && input?.up && this.dive === 0) this.lunar = Math.min(1, this.lunar + dt / 3);
+    else this.lunar = Math.max(0, this.lunar - dt);
+    this.info.lunar = this.lunar;
+    if (this.lunar >= 1) {
+      this.active = false;
+      // Chega um pouco ao sul, com a base inteira à frente.
+      return { x: MOON_BASE.x, z: MOON_BASE.z + 190 };
+    }
     if (this.dive < 1) return null;
     this.active = false;
     if (theme === this.origin.theme) return { x: this.origin.x, z: this.origin.z };

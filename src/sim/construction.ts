@@ -4,6 +4,9 @@
  */
 import { CELL, PITCH, blockCenter } from '../shared/constants';
 import { PedState, Role } from '../shared/protocol';
+
+/** Lugares onde se constrói o tempo todo: obras na Terra e a base na Lua. */
+const isSite = (def: BlockDef) => def.kind === 'obra' || def.kind === 'base';
 import type { BlockDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
@@ -20,7 +23,7 @@ export class Construction {
 
   /** Antes de o quarteirão ganhar física: a obra nova só tem o térreo. */
   prepare(def: BlockDef) {
-    if (def.kind !== 'obra' || this.destruction.destroyed.has(def.key)) return;
+    if (!isSite(def) || this.destruction.destroyed.has(def.key)) return;
     const ids = def.chunks.filter((c) => c.level > 0).map((c) => c.id);
     this.destruction.destroyed.set(def.key, new Set(ids));
     this.ctx.events.push({ t: 'unbuilt', block: def.key, ids });
@@ -36,7 +39,7 @@ export class Construction {
     const sites = [...blocks.values()].filter((def) => {
       if (!this.destruction.destroyed.get(def.key)?.size) return false;
       if (Math.hypot(blockCenter(def.i) - player.x, blockCenter(def.j) - player.z) > PITCH * 2.5) return false;
-      return def.kind === 'obra' || calm;
+      return isSite(def) || calm;
     });
     if (!sites.length) return;
     // Um quarteirão por vez recebe peças, em rodízio.
@@ -48,7 +51,8 @@ export class Construction {
     this.ctx.events.push({ t: 'built', block: def.key, ids: built });
     const c = def.chunks[built[0]!]!;
     this.ctx.events.push({ t: 'fx', kind: 'dust', x: c.x, y: c.y, z: c.z, s: 1 });
-    if (this.crews.has(def.key)) return;
+    // Na Lua os astronautas já chegam com o quarteirão.
+    if (def.kind === 'base' || this.crews.has(def.key)) return;
     this.crews.add(def.key);
     const b = def.buildings[c.building]!;
     const site = { x: b.x, z: b.z, w: b.nx * CELL + 3, d: b.nz * CELL + 3 };

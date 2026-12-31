@@ -6,7 +6,7 @@
 import { CITY_RADIUS, MACRO, blockKey } from './constants';
 import { createRng, type Rng } from './rng';
 import { THEMES } from './themes';
-import { PLACES, isCity, themeOf } from './worldgen';
+import { MOON, PLACES, isCity, themeOf } from './worldgen';
 
 export { PLACES };
 
@@ -202,6 +202,8 @@ function generate(seed: number, mx: number, mz: number): City {
 const cache = new Map<string, City>();
 
 export function cityPopulation(seed: number, mx: number, mz: number): City {
+  // Ninguém nasce na Lua: quem está lá veio da primeira cidade.
+  if (Math.abs(mz - MOON) <= 2) [mx, mz] = [0, 0];
   const key = `${seed}:${mx}:${mz}`;
   let city = cache.get(key);
   if (!city) {

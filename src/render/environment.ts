@@ -1,5 +1,6 @@
 /** Céu com nuvens, sol, neblina e o chão que se estende até o horizonte. */
 import * as THREE from 'three';
+import { earthTexture } from './earth';
 import { CITY_RADIUS, CLOUD_ALT, MACRO, PITCH, ROAD, SIDEWALK, SPACE_ALT } from '../shared/constants';
 import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
@@ -7,15 +8,15 @@ import { THEMES } from '../shared/themes';
 const SUN = new THREE.Vector3(0.48, 0.62, 0.42).normalize();
 const HORIZON = 0xbcd3ea;
 
-function skyMaterial(time: { value: number }, space: { value: number }, night = { value: 0 }, dusk = { value: 0 }) {
+function skyMaterial(time: { value: number }, space: { value: number }, night = { value: 0 }, dusk = { value: 0 }, moon = { value: 0 }) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     toneMapped: false,
-    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, time, space, night, dusk },
+    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, time, space, night, dusk, moon },
     vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `
-      uniform vec3 sun; uniform vec3 horizon; uniform float time; uniform float space; uniform float night; uniform float dusk; varying vec3 d;
+      uniform vec3 sun; uniform vec3 horizon; uniform float time; uniform float space; uniform float night; uniform float dusk; uniform float moon; varying vec3 d;
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
@@ -53,9 +54,11 @@ function skyMaterial(time: { value: number }, space: { value: number }, night = 
         }
         // Subindo, o azul se apaga e as estrelas aparecem.
         vec3 deep = mix(vec3(0.16, 0.36, 0.72), vec3(0.004, 0.008, 0.025), smoothstep(-0.12, 0.3, v.y));
+        // Sem ar, o céu da Lua é preto até o chão.
+        deep = mix(deep, vec3(0.002, 0.003, 0.008), moon);
         deep += vec3(1.0, 0.9, 0.7) * pow(s, 900.0) * 4.0;
         vec3 cell = floor(v * 260.0);
-        float star = step(0.9965, h(cell.xy + cell.z * 37.0)) * smoothstep(0.02, 0.25, v.y);
+        float star = step(0.9965, h(cell.xy + cell.z * 37.0)) * max(smoothstep(0.02, 0.25, v.y), moon * step(0.0, v.y));
         deep += vec3(star * (0.4 + 0.6 * h(cell.yz)));
         c = mix(c, deep, space);
         gl_FragColor = vec4(c, 1.0);
@@ -107,18 +110,19 @@ function cloudPuffs(time: { value: number }) {
  * Chão até o horizonte: desenha as mesmas ruas, calçadas e o mesmo contorno de
  * cidade usados de perto, e uma colcha de lavouras no campo.
  */
-function groundMaterial() {
+function groundMaterial(moon: { value: number }) {
   // Lambert: este chão ocupa meia tela e precisa ser barato.
   const material = new THREE.MeshLambertMaterial();
   const colors = THEMES.map((t) => new THREE.Color(t.ground));
   material.onBeforeCompile = (shader) => {
     shader.uniforms.country = { value: colors };
+    shader.uniforms.moon = moon;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-      uniform vec3 country[${THEMES.length}]; varying vec3 vGround;
+      uniform vec3 country[${THEMES.length}]; uniform float moon; varying vec3 vGround;
       float patchHash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       float cityAt(vec2 block, vec2 macro){
         vec2 l = block - macro * ${MACRO.toFixed(1)};
@@ -163,6 +167,8 @@ function groundMaterial() {
             || (mod(block.y + 1.0 + ${(MACRO / 2).toFixed(1)}, ${MACRO.toFixed(1)}) == ${(MACRO / 2).toFixed(1)} && local.y > 42.0);
           if (road) color = mix(vec3(0.08, 0.085, 0.1), color, blur * 0.6);
         }
+        // Na Lua só há poeira cinza, com manchas de cratera.
+        if (moon > 0.5) color = vec3(0.26, 0.27, 0.29) * (0.97 + 0.06 * patchHash(floor(vGround.xz / 31.0)) * (1.0 - blur));
         diffuseColor.rgb = color;
       }`);
   };
@@ -181,6 +187,8 @@ export class Environment {
   private matrix = new THREE.Matrix4();
   private space = { value: 0 };
   private night = { value: 0 };
+  private moon = { value: 0 };
+  private earth: THREE.Mesh;
   private dusk = { value: 0 };
   private hemisphere = new THREE.HemisphereLight(0xcfe3ff, 0x8a7a63, 1.05);
   private scene: THREE.Scene;
@@ -188,7 +196,7 @@ export class Environment {
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     const geometry = new THREE.SphereGeometry(700, 32, 20);
     this.scene = scene;
-    this.sky = new THREE.Mesh(geometry, skyMaterial(this.time, this.space, this.night, this.dusk));
+    this.sky = new THREE.Mesh(geometry, skyMaterial(this.time, this.space, this.night, this.dusk, this.moon));
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1;
     scene.add(this.sky);
@@ -215,13 +223,18 @@ export class Environment {
     cam.far = 420;
     scene.add(this.sun, this.sun.target);
 
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), groundMaterial());
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), groundMaterial(this.moon));
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = -0.4;
     scene.add(this.ground);
 
     this.puffs = cloudPuffs(this.time);
     scene.add(this.puffs);
+
+    // A Terra no céu da Lua.
+    this.earth = new THREE.Mesh(new THREE.SphereGeometry(34, 48, 32), new THREE.MeshBasicMaterial({ map: earthTexture(), fog: false }));
+    this.earth.visible = false;
+    scene.add(this.earth);
   }
 
   /** A névoa dá profundidade: começa leve e só fecha perto do fim do horizonte. */
@@ -276,10 +289,20 @@ export class Environment {
     this.puffs.instanceMatrix.needsUpdate = true;
   }
 
-  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, hour = 12) {
-    this.daylight(hour);
+  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, hour = 12, moon = false) {
+    this.moon.value = moon ? 1 : 0;
+    this.daylight(moon ? 12 : hour);
     this.time.value = time;
-    this.space.value = THREE.MathUtils.smoothstep(camera.y, CLOUD_ALT, SPACE_ALT);
+    this.space.value = moon ? 1 : THREE.MathUtils.smoothstep(camera.y, CLOUD_ALT, SPACE_ALT);
+    this.puffs.visible = this.earth.visible = false;
+    this.puffs.visible = !moon;
+    this.earth.visible = moon;
+    if (moon) {
+      this.fog.color.set(0x020308);
+      this.scene.environmentIntensity = 0.2;
+      this.earth.position.set(camera.x - 190, camera.y + 150, camera.z - 420);
+      this.earth.rotation.y = time * 0.02;
+    }
     this.placeClouds(camera);
     this.sky.position.copy(camera);
     this.ground.position.set(target.x, -0.4, target.z);

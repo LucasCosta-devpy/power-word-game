@@ -192,6 +192,20 @@ export class Pedestrians {
     }
   }
 
+  /** Astronautas montando a cidade lunar. */
+  private crew(def: BlockDef) {
+    const cx = def.i * PITCH + PITCH / 2;
+    const cz = def.j * PITCH + PITCH / 2;
+    for (let k = 0; k < def.people; k++) {
+      const a = (k / def.people) * Math.PI * 2;
+      const ped = this.add(def.key, cx + Math.cos(a) * 14, cz + Math.sin(a) * 14, PedState.Work);
+      if (!ped) return;
+      ped.role = Role.Astronaut;
+      ped.minor = false;
+      ped.site = { x: cx, z: cz, w: 30, d: 30 };
+    }
+  }
+
   /** Próximo lugar de trabalho, conforme o ofício. */
   private nextTask(p: Ped) {
     const { rng } = this.ctx;
@@ -218,7 +232,8 @@ export class Pedestrians {
       x: site.x + (side < 2 ? (side ? 0.5 : -0.5) * site.w : t * site.w),
       z: site.z + (side < 2 ? t * site.d : (side === 2 ? 0.5 : -0.5) * site.d), wait: rng.range(2, 6),
     });
-    p.action = rng.chance(0.5) ? 'Assentando blocos' : 'Levantando a parede';
+    p.action = p.role === Role.Astronaut ? rng.pick(['Montando um módulo', 'Instalando painéis solares', 'Coletando rochas', 'Testando o domo'])
+      : rng.chance(0.5) ? 'Assentando blocos' : 'Levantando a parede';
   }
 
   private labour(p: Ped, dt: number, check: boolean) {
@@ -233,6 +248,7 @@ export class Pedestrians {
   populate(def: BlockDef) {
     if (!def.people) return;
     if (def.kind === 'fazenda') return this.farm(def);
+    if (def.kind === 'base') return this.crew(def);
     const { rng } = this.ctx;
     const cx = def.i * PITCH + PITCH / 2;
     const cz = def.j * PITCH + PITCH / 2;

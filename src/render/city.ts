@@ -159,6 +159,8 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod:
   const shutters = () => MODULES.home[Math.floor(hash(b.seed * 3) * 3) * 2 + (r > 0.7 ? 1 : 0)]!;
   let lod: Lod;
   if (b.style === 'ponte') lod = MODULES.solid[0]!;
+  // Módulo lunar: paredes brancas com uma faixa de janelas.
+  else if (b.style === 'modulo') lod = c.level === 0 ? MODULES.solid[0]! : MODULES.strip[0]!;
   else if (b.style === 'obra' || b.style === 'galpao') lod = b.style === 'galpao' && c.level > 0 && r > 0.6 ? MODULES.strip[0]! : MODULES.plaster[0]!;
   else if (b.style === 'marco') {
     // Vidro nas faixas de vidro; o resto conforme o país.

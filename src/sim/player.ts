@@ -54,6 +54,8 @@ export class Player {
   punchAnim = 0;
   hint = Hint.None;
   turbo = false;
+  /** Fração da gravidade: menor na Lua. */
+  gravity = 1;
   /** Segundos em que o embalo do estilingue manda mais que os pés. */
   private launched = 0;
   /** Nadando: anda devagar. */
@@ -388,7 +390,7 @@ export class Player {
     } else if (this.mode === PlayerMode.Slam) {
       const before = this.slamDelay;
       this.slamDelay -= dt;
-      if (this.slamDelay > 0) this.vel.y -= GRAVITY * dt;
+      if (this.slamDelay > 0) this.vel.y -= GRAVITY * this.gravity * dt;
       else if (before > 0) this.vel = { x: fwd.x * 4, y: -58 - Math.min(110, this.pos.y * 0.6), z: fwd.z * 4 };
     } else {
       const grounded = this.mode === PlayerMode.Ground;
@@ -400,7 +402,7 @@ export class Player {
       const k = this.launched > 0 ? 0 : 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);
       this.vel.z = lerp(this.vel.z, wz * speed, k);
-      this.vel.y = Math.max(-60, this.vel.y - GRAVITY * dt);
+      this.vel.y = Math.max(-60, this.vel.y - GRAVITY * this.gravity * dt);
       if (grounded && input.jumpPressed) { this.vel.y = 13 * this.form.jump; this.mode = PlayerMode.Air; }
       if (wl > 0.1) this.yaw = lerpAngle(this.yaw, Math.atan2(wx, wz), 0.25);
     }

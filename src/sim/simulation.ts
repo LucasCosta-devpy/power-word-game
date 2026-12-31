@@ -11,7 +11,7 @@ import {
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
 import { THREATS, ThreatKind, ThreatState, isHostile, isLaw } from '../shared/threats';
-import { ChunkKind, SPAWN, generateBlock, isWater, terrainMesh, type BlockDef } from '../shared/worldgen';
+import { ChunkKind, SPAWN, generateBlock, isMoon, isWater, terrainMesh, type BlockDef } from '../shared/worldgen';
 import { Construction } from './construction';
 import { Residents } from './residents';
 import { Animals } from './animals';
@@ -712,6 +712,7 @@ export class Simulation {
     this.construction.update(this.stepCount, this.blocks, this.player.pos, this.attackedAt);
     this.residents.update(this.stepCount, this.player.pos);
     this.wade();
+    this.lunar();
     if (this.stepCount % 30 === 0) {
       this.debris.updateAdaptive(this.player.pos);
       this.props.updateAdaptive(this.player.pos);
@@ -719,6 +720,13 @@ export class Simulation {
     this.ctx.world.step();
     this.vehicles.postStep(DT);
     this.stepMs = this.stepMs * 0.9 + (performance.now() - start) * 0.1;
+  }
+
+  /** Na Lua tudo cai devagar. */
+  private lunar() {
+    const moon = isMoon(blockIndex(this.player.pos.z));
+    this.player.gravity = moon ? 0.17 : 1;
+    this.ctx.world.gravity = { x: 0, y: moon ? -3.3 : -20, z: 0 };
   }
 
   /** Na água o herói nada: devagar e espirrando. */

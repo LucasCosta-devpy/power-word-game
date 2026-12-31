@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { MACRO, PITCH, PLAYER_FEET, blockCenter } from '../src/shared/constants';
 import { PedState, Role, type SimEvent } from '../src/shared/protocol';
-import { RIVER, cropStage, generateBlock, isCity, isWater, roadH, terrainHeight, terrainMesh, terrainOf } from '../src/shared/worldgen';
+import { MOON_BASE, RIVER, SPAWN, cropStage, generateBlock, isCity, isWater, roadH, terrainHeight, terrainMesh, terrainOf } from '../src/shared/worldgen';
+import { isLaw } from '../src/shared/threats';
 import { Simulation } from '../src/sim/simulation';
 
 const SEED = 1337;
@@ -107,4 +108,29 @@ describe('trabalho', () => {
     expect(events.some((e) => e.t === 'built' && e.block === def.key)).toBe(true);
     expect(sim.pedestrians.list.some((p) => p.role === Role.Builder && p.state === PedState.Work)).toBe(true);
   }, 60_000);
+});
+
+describe('a Lua', () => {
+  it('tem base em domo com astronautas construindo, sem ruas, polícia nem assaltos', async () => {
+    const sim = await Simulation.create(RAPIER, SEED);
+    sim.travel({ x: MOON_BASE.x, y: 40, z: MOON_BASE.z + 16 });
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.player.gravity).toBeLessThan(0.3);
+    const crew = sim.pedestrians.list.filter((p) => p.role === Role.Astronaut);
+    expect(crew.length).toBeGreaterThanOrEqual(8);
+    expect(crew.every((p) => !p.minor)).toBe(true);
+    expect(sim.vehicles.list.filter((c) => c.route)).toHaveLength(0);
+    sim.story.offend(90);
+    const built: string[] = [];
+    for (let i = 0; i < 60 * 45; i++) {
+      sim.step();
+      for (const e of sim.takeEvents()) if (e.t === 'built') built.push(e.t);
+    }
+    expect(sim.story.stars).toBe(0);
+    expect(sim.threats.list.some((t) => isLaw(t.kind))).toBe(false);
+    expect(built.length).toBeGreaterThan(0);
+    sim.travel({ x: SPAWN.x, y: 40, z: SPAWN.z });
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.player.gravity).toBe(1);
+  }, 60000);
 });
