@@ -12,6 +12,7 @@ import { Horizon } from './horizon';
 import { shared } from './kit';
 import { ThreatViews } from './threats';
 import { Orbit } from './orbit';
+import { Rubble } from './rubble';
 
 export type Quality = 'low' | 'medium' | 'high';
 export const QUALITY = {
@@ -26,6 +27,7 @@ export class GameView {
   readonly camera = new THREE.PerspectiveCamera(68, 1, 0.5, 1500);
   private environment: Environment;
   private effects: Effects;
+  private rubble: Rubble;
   private city!: City;
   private horizon!: Horizon;
   private actors!: Actors;
@@ -60,6 +62,7 @@ export class GameView {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.environment = new Environment(this.scene, this.renderer);
     this.effects = new Effects(this.scene);
+    this.rubble = new Rubble(this.scene);
     this.hero = new Hero(this.scene);
     this.shots = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_SHOTS);
     this.shots.setColorAt(0, this.shotColor.set(0xffffff));
@@ -128,7 +131,7 @@ export class GameView {
 
   apply(events: SimEvent[]) {
     for (const e of events) {
-      if (e.t === 'broken') this.city.break(e.block, e.ids);
+      if (e.t === 'broken') this.rubble.burst(this.city, e.block, this.city.break(e.block, e.ids), this.playerPos);
       else if (e.t === 'propDown') this.city.propDown(e.block, e.index);
       else if (e.t === 'fx') this.effects.play(e.kind, e.x, e.y, e.z, e.s, this.playerPos.distanceTo(this.focus.set(e.x, e.y, e.z)), e.dir);
       else if (e.t === 'dent') this.actors.dent(e.car, e.lx, e.ly, e.lz, e.amount);
@@ -286,6 +289,7 @@ export class GameView {
     }
 
     this.effects.update(dt);
+    this.rubble.update(dt);
     this.environment.follow(this.playerPos, this.camera.position, time, s[H.hour]!);
     this.renderer.render(this.scene, this.camera);
   }

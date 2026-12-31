@@ -6,7 +6,7 @@
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { SLAB_T } from '../shared/constants';
-import type { Vec3 } from '../shared/math';
+import { clamp, type Vec3 } from '../shared/math';
 import { ChunkKind, type BlockDef, type BuildingDef, type ChunkDef } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 import type { DebrisPool } from './debris';
@@ -16,6 +16,11 @@ export const STRENGTH: Record<ChunkKind, number> = { [ChunkKind.Wall]: 6, [Chunk
 const COLLAPSE_RATIO = 0.4;
 const FALLS_PER_STEP = 14;
 const SLAB_COLOR = 0xaaa59a;
+const CONCRETE = 0x9b968d;
+const BRICK = 0xa35a3f;
+const GLASS = 0x9cc4d6;
+/** Pedaços novos por passo da simulação. */
+const DEBRIS_PER_STEP = 90;
 
 /** Identificador global: quarteirão e índice local. */
 export const chunkId = (block: number, local: number) => block * 4096 + local;
@@ -137,26 +142,47 @@ export class Destruction {
     const c = this.remove(id);
     if (!c || !block) return;
     this.dirty.add(`${block.def.key}:${c.building}`);
-    const { rng, events } = this.ctx;
+    const { events } = this.ctx;
     if (c.kind === ChunkKind.Glass) {
       events.push({ t: 'fx', kind: 'glass', x: c.x, y: c.y, z: c.z, s: 1 });
       return;
     }
     events.push({ t: 'fx', kind: 'dust', x: c.x, y: c.y, z: c.z, s: 1 });
-    if (this.debrisBudget <= 0) return;
-    const color = c.kind === ChunkKind.Slab ? SLAB_COLOR : block.def.buildings[c.building]!.color;
-    // Paredes partem em 2 pedaços no eixo mais comprido; lajes, em 4.
+    this.shatter(c, block.def.buildings[c.building]!.color, velocity);
+  }
+
+  /** Parte a peça numa grade de cortes tortos: muitos pedaços de tamanhos diferentes. */
+  private shatter(c: ChunkDef, facade: number, velocity: Vec3) {
+    const { rng } = this.ctx;
     const slab = c.kind === ChunkKind.Slab;
     const alongX = c.hx >= c.hz;
-    const nx = slab || alongX ? 2 : 1;
-    const nz = slab || !alongX ? 2 : 1;
-    const half = { x: c.hx / nx, y: c.hy, z: c.hz / nz };
-    for (let i = 0; i < nx; i++) {
-      for (let k = 0; k < nz; k++) {
+    // u e v são os dois lados largos da peça; o terceiro é a espessura.
+    const u = slab || alongX ? c.hx : c.hz;
+    const v = slab ? c.hz : c.hy;
+    const cuts = (half: number, size: number) => {
+      const n = clamp(Math.round((half * 2) / size), 2, 5);
+      const out = [-half];
+      for (let i = 1; i < n; i++) out.push(-half + ((i + rng.range(-0.3, 0.3)) * half * 2) / n);
+      out.push(half);
+      return out;
+    };
+    const across = cuts(u, slab ? 2 : 1);
+    for (let i = 0; i < across.length - 1; i++) {
+      // Cada coluna tem os próprios cortes, para as juntas não se alinharem.
+      const up = cuts(v, slab ? 2 : 0.85);
+      for (let k = 0; k < up.length - 1; k++) {
+        if (this.debrisBudget <= 0) return;
         this.debrisBudget--;
-        const pos = { x: c.x - c.hx + half.x * (2 * i + 1), y: c.y, z: c.z - c.hz + half.z * (2 * k + 1) };
+        const [hu, mu] = [(across[i + 1]! - across[i]!) / 2, (across[i + 1]! + across[i]!) / 2];
+        const [hv, mv] = [(up[k + 1]! - up[k]!) / 2, (up[k + 1]! + up[k]!) / 2];
+        const half = slab ? { x: hu, y: c.hy, z: hv } : alongX ? { x: hu, y: hv, z: c.hz } : { x: c.hx, y: hv, z: hu };
+        const pos = slab ? { x: c.x + mu, y: c.y, z: c.z + mv } : alongX ? { x: c.x + mu, y: c.y + mv, z: c.z } : { x: c.x, y: c.y + mv, z: c.z + mu };
+        // Por dentro a parede é de concreto e tijolo, não da cor da fachada.
+        const tone = rng.next();
+        const skin = c.kind === ChunkKind.Glass && tone < 0.45 ? GLASS : facade;
+        const color = slab ? SLAB_COLOR : tone < 0.62 ? skin : tone < 0.86 ? CONCRETE : BRICK;
         this.debris.spawn(color, pos, half, {
-          x: velocity.x + rng.range(-1.5, 1.5), y: velocity.y + rng.range(-0.5, 2), z: velocity.z + rng.range(-1.5, 1.5),
+          x: velocity.x + rng.range(-2.5, 2.5), y: velocity.y + rng.range(-1, 2.5), z: velocity.z + rng.range(-2.5, 2.5),
         });
       }
     }
@@ -224,7 +250,7 @@ export class Destruction {
   }
 
   update() {
-    this.debrisBudget = 48;
+    this.debrisBudget = DEBRIS_PER_STEP;
     for (const entry of this.dirty) {
       const [key, building] = entry.split(':').map(Number) as [number, number];
       const block = this.loaded.get(key);

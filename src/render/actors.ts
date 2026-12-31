@@ -39,7 +39,7 @@ export class Actors {
   private people: People;
   private animals: { body: Batch; leg: Batch; hips: [number, number, number] }[];
   private fallen: Batch[];
-  private debris: Batch;
+  private debris: Batch[];
   private animalGait = gait(MAX_ANIMALS);
   private rig = new Rig();
   private base = new THREE.Matrix4();
@@ -61,16 +61,19 @@ export class Actors {
     }));
     this.fallen = Array.from({ length: PropType.Hydrant + 1 }, (_, type) => new Batch(scene, propKit(type as PropType), MAX_FALLEN, solid));
 
-    const rock = new THREE.BoxGeometry(2, 2, 2, 2, 2, 2).toNonIndexed();
-    const pos = rock.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      // Ruído ligado à posição mantém as faces unidas e o bloco irregular.
-      const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-      const n = 0.82 + 0.3 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7));
-      pos.setXYZ(i, x * n, y * n, z * n);
-    }
-    rock.computeVertexNormals();
-    this.debris = new Batch(scene, new Kit().add(rock, 0xffffff, K.concrete), DEBRIS_MAX, solid);
+    // Três formatos irregulares para os escombros não parecerem iguais.
+    this.debris = [0, 2.1, 4.4].map((seed) => {
+      const rock = new THREE.BoxGeometry(2, 2, 2, 2, 2, 2).toNonIndexed();
+      const pos = rock.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        // Ruído ligado à posição mantém as faces unidas e o bloco irregular.
+        const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+        const n = 0.66 + 0.5 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7 + seed));
+        pos.setXYZ(i, x * n, y * n, z * n);
+      }
+      rock.computeVertexNormals();
+      return new Batch(scene, new Kit().add(rock, 0xffffff, K.concrete), Math.ceil(DEBRIS_MAX / 3), solid);
+    });
 
     for (let i = 0; i < MAX_CARS; i++) {
       const mesh = new THREE.Mesh<THREE.BufferGeometry>(new THREE.BufferGeometry(), this.carMaterial);
@@ -223,16 +226,16 @@ export class Actors {
   }
 
   private updateDebris(s: Float32Array) {
-    this.debris.begin();
+    for (const b of this.debris) b.begin();
     for (let i = 0; i < DEBRIS_MAX; i++) {
       const at = DEBRIS_AT + i * DEBRIS_STRIDE;
       const color = s[at]!;
       if (color < 0) continue;
       this.q.set(s[at + 4]!, s[at + 5]!, s[at + 6]!, s[at + 7]!).normalize();
       this.base.compose(this.p.set(s[at + 1]!, s[at + 2]!, s[at + 3]!), this.q, this.s.set(s[at + 8]!, s[at + 9]!, s[at + 10]!));
-      this.debris.add(this.base, color);
+      this.debris[i % 3]!.add(this.base, color);
     }
-    this.debris.end();
+    for (const b of this.debris) b.end();
   }
 
   pedPosition(i: number, s: Float32Array, out: THREE.Vector3) {

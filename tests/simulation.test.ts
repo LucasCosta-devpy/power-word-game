@@ -323,10 +323,26 @@ describe('novos poderes', () => {
     stand(sim, wall.x, wall.z + 6);
     const id = chunkId(def.key, wall.id);
     const aim = { beamHeld: true, aimOrigin: { x: wall.x, y: 1.85, z: wall.z + 10 }, aimDir: { x: 0, y: 0, z: -1 } };
+    // Alguém no caminho do feixe, na frente da parede. Quem está atrás pode levar escombro.
+    const ped = sim.pedestrians.list[0]!;
+    ped.x = wall.x;
+    ped.z = wall.z + 3;
     run(sim, 60, aim);
     expect(sim.destruction.isAlive(id)).toBe(false);
     expect(sim.player.energy).toBeLessThan(100);
-    expect(sim.pedestrians.list.every((p) => p.state !== PedState.Down)).toBe(true);
+    expect(ped.state).not.toBe(PedState.Down);
+  });
+
+  it('uma parede quebrada vira vários destroços menores que ela', async () => {
+    const sim = await create();
+    const { def, chunks } = building(sim, () => true);
+    const wall = chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 0 && c.face === 0)!;
+    stand(sim, wall.x, wall.z + 20);
+    sim.destruction.damage(chunkId(def.key, wall.id), 1000, zero);
+    run(sim, 1);
+    const pieces = sim.debris.slots.filter((s) => s.color >= 0);
+    expect(pieces.length).toBeGreaterThanOrEqual(4);
+    for (const s of pieces) expect(Math.max(s.hx, s.hy, s.hz)).toBeLessThan(Math.max(wall.hx, wall.hy, wall.hz));
   });
 
   it('o super sopro derruba quem está na frente', async () => {

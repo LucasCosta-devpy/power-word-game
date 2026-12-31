@@ -348,17 +348,40 @@ export class City {
     for (let i = 0; i < 12; i++) this.update(focus, 1);
   }
 
+  /** Peça de um quarteirão carregado, para os efeitos de quebra. */
+  piece(key: number, id: number) {
+    const def = this.blocks.get(key)?.def;
+    const c = def?.chunks[id];
+    return c ? { c, color: def!.buildings[c.building]!.color } : null;
+  }
+
+  /** Há uma peça de pé deste prédio no ponto? */
+  solidAt(key: number, building: number, x: number, y: number, z: number) {
+    const def = this.blocks.get(key)?.def;
+    const b = def?.buildings[building];
+    if (!b) return false;
+    const gone = this.destroyed.get(key);
+    for (let id = b.first; id < b.first + b.count; id++) {
+      const c = def!.chunks[id]!;
+      if (Math.abs(x - c.x) <= c.hx && Math.abs(y - c.y) <= c.hy && Math.abs(z - c.z) <= c.hz && !gone?.has(id)) return true;
+    }
+    return false;
+  }
+
+  /** Esconde as peças quebradas; devolve as que ainda estavam de pé. */
   break(key: number, ids: number[]) {
     let set = this.destroyed.get(key);
     if (!set) this.destroyed.set(key, (set = new Set()));
     const block = this.blocks.get(key);
     this.remains.delete(key);
     this.version++;
+    const fresh = ids.filter((id) => !set.has(id));
     for (const id of ids) {
       set.add(id);
       hide(block?.near ?? null, block?.nearRanges[id]);
       hide(block?.far ?? null, block?.farRanges[id]);
     }
+    return fresh;
   }
 
   propDown(key: number, index: number) {
