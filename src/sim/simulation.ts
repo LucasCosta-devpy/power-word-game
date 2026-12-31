@@ -3,11 +3,11 @@
  * Não depende de DOM nem de Three.js: roda no worker e nos testes.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { DEBRIS_MAX, DT, LIFE_RADIUS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
+import { DEBRIS_MAX, DT, LIFE_RADIUS, MAX_SHOTS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
 import { add, distance, normalize, scale, sub, type Vec3 } from '../shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, EDGE_KEYS, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, emptyInput, type InputState, type SaveData, type SimEvent,
+  PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, SHOTS_AT, SHOT_STRIDE, emptyInput, type InputState, type SaveData, type SimEvent,
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
 import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
@@ -17,6 +17,8 @@ import { DebrisPool } from './debris';
 import { Destruction } from './destruction';
 import { Pedestrians } from './pedestrians';
 import { Player } from './player';
+import { Powers } from './powers';
+import { ShotKind, Shots, type Shot } from './shots';
 import { Props } from './props';
 import { Vehicles, type TrafficWorld } from './vehicles';
 
@@ -32,6 +34,8 @@ export class Simulation {
   readonly pedestrians: Pedestrians;
   readonly animals: Animals;
   readonly player: Player;
+  readonly powers: Powers;
+  readonly shots: Shots;
   /** Quarteirões com física ativa. */
   readonly blocks = new Map<number, BlockDef>();
   private populated = new Set<number>();
@@ -66,11 +70,27 @@ export class Simulation {
       impact: (c, r, p, d) => this.impact(c, r, p, d),
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       sweep: (p, v, r) => this.sweep(p, v, r, true),
-      beam: (from, dir) => this.beam(from, dir),
-      breath: (from, dir) => this.breath(from, dir),
+      primary: (form, from, dir, dt) => this.powers.primary(form, from, dir, dt),
+      secondary: (form, from, dir) => this.powers.secondary(form, from, dir),
       notifyPower: (at, r) => this.pedestrians.notify(at, r, 'power'),
       riderThrown: (x, z) => this.riderThrown(x, z),
     }, SPAWN);
+    this.shots = new Shots(this.ctx, {
+      struck: (shot) => this.shotStruck(shot),
+      impact: (shot, at) => this.shotImpact(shot, at),
+    }, () => this.player.collider);
+    this.powers = new Powers(this.ctx, {
+      player: this.player, debris: this.debris, vehicles: this.vehicles, props: this.props, shots: this.shots,
+      beam: (from, dir) => this.beam(from, dir),
+      breath: (from, dir) => this.breath(from, dir),
+      shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
+      impact: (c, r, p, d) => this.impact(c, r, p, d),
+      hit: () => {},
+      targets: () => [],
+      knockPeople: (c, r, strength) => this.pedestrians.slots.forEach((ped, i) => {
+        if (ped && Math.hypot(ped.x - c.x, ped.z - c.z) < r) this.pedestrians.knock(i, (ped.x - c.x) * strength * 0.4, (ped.z - c.z) * strength * 0.4, true);
+      }),
+    });
     this.traffic = {
       playerPos: this.player.pos,
       pedestrianNear: (x, z, r) => this.pedestrians.near(x, z, r),
@@ -176,6 +196,18 @@ export class Simulation {
 
   addFame(delta: number) {
     this.fame = Math.max(-100, Math.min(100, this.fame + delta));
+  }
+
+  private shotStruck(_shot: Shot): boolean {
+    return false;
+  }
+
+  private shotImpact(shot: Shot, at: Vec3) {
+    if (shot.byPlayer && shot.kind !== ShotKind.Plasma) this.powers.landed(shot.kind, at, shot.damage, { x: shot.vx, y: shot.vy, z: shot.vz });
+    else {
+      this.ctx.events.push({ t: 'fx', kind: 'spark', x: at.x, y: at.y, z: at.z, s: 1 });
+      if (distance(at, this.player.pos) < 2) this.player.hurt(shot.damage);
+    }
   }
 
   /** Ficha do ser vivo que o jogador está observando. */
@@ -443,6 +475,8 @@ export class Simulation {
     this.pedestrians.update(DT, this.stepCount, this.player.pos, hazards, this.player.holding !== null);
     this.animals.update(DT, this.player.pos);
     this.destruction.update();
+    this.shots.update(DT);
+    this.powers.update(DT);
     if (this.stepCount % 30 === 0) {
       this.debris.updateAdaptive(this.player.pos);
       this.props.updateAdaptive(this.player.pos);
@@ -480,6 +514,15 @@ export class Simulation {
     out[H.bx] = p.beamEnd.x; out[H.by] = p.beamEnd.y; out[H.bz] = p.beamEnd.z;
     out[H.hour] = this.hour;
     out[H.fame] = this.fame;
+    out[H.form] = p.form.id;
+    for (let i = 0; i < MAX_SHOTS; i++) {
+      const s = this.shots.slots[i];
+      const at = SHOTS_AT + i * SHOT_STRIDE;
+      out[at] = s ? s.kind : -1;
+      if (!s) continue;
+      out[at + 1] = s.x; out[at + 2] = s.y; out[at + 3] = s.z;
+      out[at + 4] = s.radius;
+    }
 
     const pose = (at: number, body: RAPIER.RigidBody) => {
       const t = body.translation();
@@ -540,7 +583,7 @@ export class Simulation {
       version: SAVE_VERSION,
       seed: this.seed,
       savedAt: Date.now(),
-      player: { ...p.pos, health: p.health, flying: p.mode === 2 },
+      player: { ...p.pos, health: p.health, flying: p.mode === 2, form: p.form.id },
       broken: sets(this.destruction.destroyed),
       props: sets(this.props.down),
       cars: this.vehicles.savedCars(),
@@ -578,6 +621,8 @@ export class Simulation {
     for (const c of this.craters) this.restored.push({ t: 'fx', kind: 'crater', x: c.x, y: 0, z: c.z, s: c.s });
     this.player.teleport({ x: save.player.x, y: save.player.y + 0.1, z: save.player.z });
     this.player.health = save.player.health;
-    if (save.player.flying) this.player.mode = 2;
+    this.player.transform(save.player.form ?? 0);
+    this.ctx.events.length = 0;
+    if (save.player.flying && this.player.form.flies) this.player.mode = 2;
   }
 }

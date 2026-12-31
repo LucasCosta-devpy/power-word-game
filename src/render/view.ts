@@ -1,7 +1,7 @@
 /** Junta cena, câmera e atores. Só lê snapshots; nenhuma regra de jogo mora aqui. */
 import * as THREE from 'three';
-import { CLOUD_ALT, PITCH } from '../shared/constants';
-import { H, PlayerMode, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
+import { CLOUD_ALT, MAX_SHOTS, PITCH, PLAYER_FEET } from '../shared/constants';
+import { H, PlayerMode, SHOTS_AT, SHOT_STRIDE, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
 import { SPAWN } from '../shared/worldgen';
 import { Actors } from './actors';
 import { City } from './city';
@@ -40,6 +40,9 @@ export class GameView {
   private beams: THREE.Mesh[] = [];
   private beamEnd = new THREE.Vector3();
   private beamFrom = new THREE.Vector3();
+  private shots!: THREE.InstancedMesh;
+  private shotMatrix = new THREE.Matrix4();
+  private shotColor = new THREE.Color();
 
   private constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -48,6 +51,11 @@ export class GameView {
     this.environment = new Environment(this.scene, this.renderer);
     this.effects = new Effects(this.scene);
     this.hero = new Hero(this.scene);
+    this.shots = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_SHOTS);
+    this.shots.setColorAt(0, this.shotColor.set(0xffffff));
+    this.shots.count = 0;
+    this.shots.frustumCulled = false;
+    this.scene.add(this.shots);
     // Dois feixes por olho: núcleo claro e halo vermelho.
     const tube = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
     for (const [color, opacity] of [[0xffe0c0, 1], [0xff2a12, 0.55]] as const) {
@@ -140,6 +148,25 @@ export class GameView {
     this.city.update(this.focus.set(x, 1, z), 8);
   }
 
+  private updateShots(s: Float32Array) {
+    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff];
+    let n = 0;
+    for (let i = 0; i < MAX_SHOTS; i++) {
+      const at = SHOTS_AT + i * SHOT_STRIDE;
+      const kind = s[at]!;
+      if (kind < 0) continue;
+      const radius = s[at + 4]!;
+      this.shotMatrix.makeRotationY(s[at + 1]! + s[at + 3]!).scale(this.beamFrom.setScalar(radius)).setPosition(s[at + 1]!, s[at + 2]!, s[at + 3]!);
+      this.shots.setMatrixAt(n, this.shotMatrix);
+      this.shots.setColorAt(n, this.shotColor.setHex(colors[kind]!));
+      n++;
+      if (kind !== 1) this.effects.trail(s[at + 1]!, s[at + 2]!, s[at + 3]!, colors[kind]!, radius * 1.6);
+    }
+    this.shots.count = n;
+    this.shots.instanceMatrix.needsUpdate = true;
+    this.shots.instanceColor!.needsUpdate = true;
+  }
+
   private updateBeams(s: Float32Array, time: number) {
     const active = s[H.beam] === 1;
     this.beamEnd.set(s[H.bx]!, s[H.by]!, s[H.bz]!);
@@ -165,6 +192,9 @@ export class GameView {
     const mode = s[H.mode]! as PlayerMode;
     const holding = s[H.holding] === 1;
     const speed = this.velocity.length();
+    this.hero.setForm(s[H.form]!);
+    this.orbit.setForm(s[H.form]!);
+    const size = this.hero.form.size;
     this.hero.update(this.playerPos, s[H.yaw]!, mode, this.velocity, holding, s[H.punch]!, time, dt);
     if (speed > 24) {
       // O rastro nasce atrás do herói para não encobri-lo.
@@ -182,6 +212,7 @@ export class GameView {
     this.environment.setRange(this.city.radius * PITCH + 30, dt);
     this.city.update(this.playerPos, speed > 30 ? 2 : 1);
     this.updateBeams(s, time);
+    this.updateShots(s);
     this.actors.update(s, this.camera.position, time, dt);
 
     // Câmera em terceira pessoa sobre o ombro.
@@ -196,7 +227,7 @@ export class GameView {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
       this.camera.updateProjectionMatrix();
     }
-    const wanted = (holding ? 11 : mode === PlayerMode.Flying ? 8.5 : 6.5) * zoom;
+    const wanted = (holding ? 11 : mode === PlayerMode.Flying ? 8.5 : 6.5) * zoom * (1 + (size - 1) * 0.85);
     this.distance += (wanted - this.distance) * Math.min(1, dt * 4);
     // Sem distância nenhuma, a câmera vai para os olhos do herói.
     const first = zoom === 0 && this.distance < 0.9;
@@ -206,11 +237,11 @@ export class GameView {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
-    if (first) this.eye.set(this.playerPos.x, this.playerPos.y + 0.92, this.playerPos.z).addScaledVector(this.aim, 0.2);
+    if (first) this.eye.set(this.playerPos.x, this.playerPos.y - PLAYER_FEET + 1.87 * size, this.playerPos.z).addScaledVector(this.aim, 0.2);
     else {
       const side = Math.min(1, this.distance / 4);
-      const shoulder = (holding ? 1.8 : 0.9) * side;
-      const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + (holding ? 2.2 : 1.1), this.playerPos.z + Math.sin(yaw) * shoulder);
+      const shoulder = (holding ? 1.8 : 0.9) * side * size;
+      const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + (holding ? 2.2 : 1.1) + (size - 1) * 1.7, this.playerPos.z + Math.sin(yaw) * shoulder);
       this.ray.origin.copy(pivot);
       this.ray.direction.copy(this.aim).negate();
       const free = Math.max(0.6, this.city.raycast(this.ray, this.distance) - 0.3);

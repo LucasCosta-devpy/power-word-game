@@ -65,6 +65,9 @@ scope.onmessage = async (e) => {
       case 'inspect':
         sim?.inspect(msg.target, msg.slot);
         break;
+      case 'form':
+        sim?.player.transform(msg.id);
+        break;
       case 'travel':
         sim?.travel(msg.to);
         break;

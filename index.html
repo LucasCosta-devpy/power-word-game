@@ -20,6 +20,7 @@
     <div id="status"><span id="clock"></span><span id="fame"></span><span class="keys"><kbd>H</kbd> comandos</span></div>
     <div id="tag" hidden></div>
     <aside id="card" hidden></aside>
+    <div id="avatars" hidden><h3>Núcleo Prisma <small>Aperte o número para se transformar · <kbd>T</kbd> fecha</small></h3><div id="avatar-grid"></div></div>
     <aside id="commands" hidden>
       <h3>Comandos <small><kbd>H</kbd> fecha</small></h3>
       <h4>Movimento</h4>
@@ -29,8 +30,9 @@
       <h4>Poderes</h4>
       <p><kbd>Clique</kbd> soco · <kbd>Q</kbd> impacto no chão</p>
       <p><kbd>E</kbd> levantar ou soltar · segurar clique arremessa</p>
-      <p><kbd>V</kbd> ou botão direito: visão de calor</p>
-      <p><kbd>G</kbd> super sopro</p>
+      <p><kbd>V</kbd> ou botão direito: poder principal do avatar</p>
+      <p><kbd>G</kbd> poder especial do avatar</p>
+      <p><kbd>T</kbd> tabela de avatares · <kbd>1</kbd> a <kbd>8</kbd> transforma</p>
       <h4>Câmera</h4>
       <p>Rolagem do mouse ou <kbd>+</kbd><kbd>-</kbd>: zoom, até a primeira pessoa</p>
       <h4>Pessoas</h4>
@@ -52,7 +54,7 @@
       <div id="power-strength" class="power"><strong>Superforça</strong><span><kbd>Clique</kbd> soco · <kbd>E</kbd> levantar · <kbd>Q</kbd> impacto</span></div>
       <div id="power-flight" class="power"><strong>Supervoo</strong><span><kbd>F</kbd> ligar · <kbd>Espaço</kbd> até o espaço · <kbd>Shift</kbd> turbo</span></div>
       <div id="power-speed" class="power"><strong>Supervelocidade</strong><span><kbd>R</kbd> ligar ou desligar</span></div>
-      <div id="power-more" class="power"><strong>Visão de calor · Super sopro</strong><span><kbd>V</kbd>/botão direito · <kbd>G</kbd></span></div>
+      <div id="power-more" class="power"><strong id="form-name">Aurora</strong><span><kbd>V</kbd> <i id="form-v">Visão de calor</i> · <kbd>G</kbd> <i id="form-g">Super sopro</i> · <kbd>T</kbd> avatares</span></div>
     </div>
   </div>
 
@@ -85,8 +87,9 @@
       <dt>Segurar clique</dt><dd>carregar o arremesso; solte para lançar</dd>
       <dt><kbd>Q</kbd></dt><dd>impacto no chão (quanto mais alto, mais forte)</dd>
       <dt><kbd>R</kbd></dt><dd>supervelocidade, no chão e no ar</dd>
-      <dt><kbd>V</kbd> / botão direito</dt><dd>visão de calor</dd>
-      <dt><kbd>G</kbd></dt><dd>super sopro</dd>
+      <dt><kbd>V</kbd> / botão direito</dt><dd>poder principal do avatar</dd>
+      <dt><kbd>G</kbd></dt><dd>poder especial do avatar</dd>
+      <dt><kbd>T</kbd> e <kbd>1</kbd>–<kbd>8</kbd></dt><dd>tabela de avatares e transformação</dd>
       <dt>Espaço sem parar</dt><dd>voe até o espaço e veja a Terra</dd>
       <dt>Rolagem</dt><dd>zoom, até a primeira pessoa</dd>
       <dt><kbd>I</kbd></dt><dd>ficha de quem você está olhando</dd>

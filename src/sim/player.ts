@@ -1,5 +1,6 @@
 /** Herói: movimento, voo e superforça. */
 import type RAPIER from '@dimforge/rapier3d-compat';
+import { FORMS, FormId, type Form } from '../shared/forms';
 import { CEILING, PLAYER_FEET, PLAYER_HALF_HEIGHT, PLAYER_RADIUS } from '../shared/constants';
 import { add, clamp, distance, length, lerp, normalize, scale, sub, yawQuat, lerpAngle, type Quat, type Vec3 } from '../shared/math';
 import { Hint, PlayerMode, type InputState } from '../shared/protocol';
@@ -17,9 +18,9 @@ export interface PlayerHost {
   impact(center: Vec3, radius: number, power: number, dir: Vec3): void;
   shockwave(center: Vec3, radius: number, power: number): void;
   sweep(pos: Vec3, vel: Vec3, radius: number): number;
-  /** Aplica o calor no que o raio encontrar e devolve o ponto final. */
-  beam(from: Vec3, dir: Vec3): Vec3;
-  breath(from: Vec3, dir: Vec3): void;
+  /** Poder do avatar na tecla V; devolve o fim do raio, se houver um. */
+  primary(form: FormId, from: Vec3, dir: Vec3, dt: number): Vec3 | null;
+  secondary(form: FormId, from: Vec3, dir: Vec3): void;
   notifyPower(at: Vec3, radius: number): void;
   riderThrown(x: number, z: number): void;
 }
@@ -50,7 +51,8 @@ export class Player {
   turbo = false;
   beaming = false;
   beamEnd: Vec3 = { x: 0, y: 0, z: 0 };
-  private breathWait = 0;
+  form: Form = FORMS[0]!;
+  private transformWait = 0;
   private slamFrom = 0;
   private boomed = false;
   private dustWait = 0;
@@ -80,8 +82,21 @@ export class Player {
     this.controller.setCharacterMass(220);
   }
 
+  /** Troca de avatar pelo Núcleo Prisma. */
+  transform(id: number) {
+    const form = FORMS[id];
+    if (!form || form === this.form || this.transformWait > 0 || this.mode === PlayerMode.Slam) return;
+    this.transformWait = 0.8;
+    this.form = form;
+    if (!form.flies && this.mode === PlayerMode.Flying) this.mode = PlayerMode.Air;
+    if (form.id === FormId.Faisca) this.turbo = false;
+    this.ctx.events.push({ t: 'fx', kind: 'portal', x: this.pos.x, y: this.pos.y, z: this.pos.z, s: form.size });
+    this.ctx.events.push({ t: 'toast', text: `${form.name}: ${form.title}` });
+    this.host.notifyPower(this.pos, 26);
+  }
+
   hurt(amount: number) {
-    this.health = Math.max(0, this.health - amount);
+    this.health = Math.max(0, this.health - amount * this.form.armor);
     this.sinceHurt = 0;
   }
 
@@ -222,35 +237,40 @@ export class Player {
     const dir = normalize({ x: aim.x, y: clamp(aim.y, -0.7, 0.8), z: aim.z });
     this.yaw = Math.atan2(dir.x, dir.z);
     const center = add(this.pos, add(scale(dir, 1.5), { x: 0, y: 0.3, z: 0 }));
-    this.host.impact(center, finisher ? 2.6 : 1.7, finisher ? 16 : 8, dir);
-    if (finisher) this.host.shockwave(add(center, scale(dir, 1)), 3.5, 5);
+    const { reach, force, size } = this.form;
+    // O gigante golpeia mais longe e mais alto.
+    center.x += dir.x * (size - 1) * 1.2;
+    center.z += dir.z * (size - 1) * 1.2;
+    center.y += (size - 1) * 0.8;
+    this.host.impact(center, (finisher ? 2.6 : 1.7) * reach, (finisher ? 16 : 8) * force, dir);
+    if (finisher) this.host.shockwave(add(center, scale(dir, 1)), 3.5 * reach, 5 * force);
   }
 
   private special(input: InputState, dt: number) {
-    if (input.speedPressed) {
+    if (input.speedPressed && this.form.id !== FormId.Faisca) {
       this.turbo = !this.turbo;
       this.ctx.events.push({ t: 'toast', text: this.turbo ? 'Supervelocidade ligada' : 'Supervelocidade desligada' });
       if (this.turbo) this.ctx.events.push({ t: 'fx', kind: 'spark', x: this.pos.x, y: this.pos.y, z: this.pos.z, s: 1 });
     }
     const aim = normalize(input.aimDir);
     // Os dois poderes partem da cabeça e miram onde a câmera aponta.
-    const eyes = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
+    const eyes = { x: this.pos.x, y: this.pos.y - PLAYER_FEET + 1.85 * this.form.size, z: this.pos.z };
     const skip = Math.max(0, (eyes.x - input.aimOrigin.x) * aim.x + (eyes.y - input.aimOrigin.y) * aim.y + (eyes.z - input.aimOrigin.z) * aim.z) + 1;
     const target = add(input.aimOrigin, scale(aim, skip + 60));
     const dir = normalize(sub(target, eyes));
 
-    this.beaming = input.beamHeld && this.energy > (this.beaming ? 0.5 : 6);
-    if (this.beaming) {
-      this.energy = Math.max(0, this.energy - 22 * dt);
+    this.beaming = false;
+    if (input.beamHeld && !this.holding) {
       this.yaw = lerpAngle(this.yaw, Math.atan2(aim.x, aim.z), 0.4);
-      this.beamEnd = this.host.beam(eyes, dir);
+      const end = this.host.primary(this.form.id, eyes, dir, dt);
+      if (end) {
+        this.beaming = true;
+        this.beamEnd = end;
+      }
     }
-    this.breathWait -= dt;
-    if (input.breathPressed && this.breathWait <= 0 && this.energy >= 22) {
-      this.energy -= 22;
-      this.breathWait = 0.9;
+    if (input.breathPressed) {
       this.yaw = Math.atan2(aim.x, aim.z);
-      this.host.breath(eyes, dir);
+      this.host.secondary(this.form.id, eyes, dir);
     }
   }
 
@@ -298,7 +318,8 @@ export class Player {
     const wl = Math.hypot(wx, wz);
     if (wl > 1) { wx /= wl; wz /= wl; }
 
-    if (input.flyPressed && this.mode !== PlayerMode.Slam) {
+    if (input.flyPressed && !this.form.flies) this.ctx.events.push({ t: 'toast', text: `${this.form.name} não voa. Aperte T para trocar de avatar.` });
+    if (input.flyPressed && this.form.flies && this.mode !== PlayerMode.Slam) {
       if (this.mode === PlayerMode.Flying) this.mode = PlayerMode.Air;
       else {
         if (this.mode === PlayerMode.Ground) {
@@ -313,7 +334,7 @@ export class Player {
     if (this.mode === PlayerMode.Flying) {
       const boosting = input.sprint && this.energy > 1 && (wl > 0 || input.up || input.down);
       if (boosting) this.energy = Math.max(0, this.energy - 7 * dt);
-      const speed = this.turbo ? (boosting ? SUPER_BOOST : SUPER_FLY) : boosting ? BOOST : FLY;
+      const speed = (this.turbo ? (boosting ? SUPER_BOOST : SUPER_FLY) : boosting ? BOOST : FLY) * this.form.fly;
       // Longe do chão a subida acelera, para alcançar o espaço em poucos segundos.
       const climb = 1 + clamp((this.pos.y - 40) / 80, 0, 2.5);
       // Para frente, voa para onde a câmera olha.
@@ -336,13 +357,13 @@ export class Player {
       else if (before > 0) this.vel = { x: fwd.x * 4, y: -58 - Math.min(110, this.pos.y * 0.6), z: fwd.z * 4 };
     } else {
       const grounded = this.mode === PlayerMode.Ground;
-      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) : input.sprint ? RUN : WALK;
+      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) : (input.sprint ? RUN : WALK) * this.form.speed;
       if (this.turbo && wl > 0.1) this.energy = Math.max(0, this.energy - (input.sprint ? 14 : 11) * dt);
       const k = 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);
       this.vel.z = lerp(this.vel.z, wz * speed, k);
       this.vel.y = Math.max(-60, this.vel.y - GRAVITY * dt);
-      if (grounded && input.jumpPressed) { this.vel.y = 13; this.mode = PlayerMode.Air; }
+      if (grounded && input.jumpPressed) { this.vel.y = 13 * this.form.jump; this.mode = PlayerMode.Air; }
       if (wl > 0.1) this.yaw = lerpAngle(this.yaw, Math.atan2(wx, wz), 0.25);
     }
   }
@@ -351,7 +372,7 @@ export class Player {
     const speed = length(this.vel);
     if (speed > 22) {
       // Atravessa paredes em alta velocidade, perdendo um pouco de embalo.
-      const broken = this.host.sweep(this.pos, this.vel, this.holding ? 2.2 : 1.1);
+      const broken = this.host.sweep(this.pos, this.vel, (this.holding ? 2.2 : 1.1) * this.form.reach);
       if (broken > 0) this.vel = scale(this.vel, Math.max(0.6, Math.pow(0.95, broken)));
     }
     const fast = length(this.vel);
@@ -430,6 +451,7 @@ export class Player {
 
   update(input: InputState, dt: number) {
     this.sinceHurt += dt;
+    this.transformWait -= dt;
     if (this.health <= 0) {
       this.release({ x: 0, y: 0, z: 0 }, 0);
       this.health = 100;

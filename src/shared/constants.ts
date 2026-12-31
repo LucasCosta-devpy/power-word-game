@@ -18,6 +18,7 @@ export const MAX_CARS = 64;
 export const MAX_PEDS = 180;
 export const MAX_ANIMALS = 60;
 export const MAX_FALLEN = 80;
+export const MAX_SHOTS = 64;
 
 /** Raio (em quarteirões) com física ativa e com gente e bichos. */
 export const SIM_RADIUS = 3;

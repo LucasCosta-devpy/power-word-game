@@ -159,6 +159,69 @@ export class Effects {
   play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number, dir?: { x: number; y: number; z: number }) {
     const shake = (v: number) => (this.shake = Math.min(1.2, this.shake + v * Math.max(0, 1 - distance / 60)));
     switch (kind) {
+      case 'fire':
+        this.glow.emit(x, y, z, { count: Math.ceil(16 * Math.min(s, 6)), color: 0xff6a1a, size: 0.9, life: 0.55, speed: s * 1.6, grow: 1.2, spread: 0.8 });
+        this.glow.emit(x, y, z, { count: Math.ceil(6 * Math.min(s, 6)), color: 0xffd25a, size: 0.3, life: 0.7, speed: s * 2.2, gravity: 10 });
+        if (s > 6) this.play('shockwave', x, y, z, s, distance);
+        shake(Math.min(0.8, s * 0.06));
+        break;
+      case 'ice':
+        this.soft.emit(x, y, z, { count: Math.ceil(8 * Math.min(s, 5)), color: 0xd8f4ff, size: 0.5, life: 0.9, speed: s * 1.1, gravity: 4, spread: s * 0.6, alpha: 0.85 });
+        this.glow.emit(x, y, z, { count: 6, color: 0x8fdcff, size: 0.35, life: 0.6, speed: 3, spread: s });
+        break;
+      case 'zap':
+      case 'lightning': {
+        const from = kind === 'zap' ? { x, y, z } : { x: x + (Math.random() - 0.5) * 8, y: y + 55, z: z + (Math.random() - 0.5) * 8 };
+        const to = kind === 'zap' && dir ? dir : { x, y, z };
+        const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+        const steps = Math.min(80, Math.ceil(length * 2.2));
+        let [ox, oy, oz] = [0, 0, 0];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const jitter = Math.sin(t * Math.PI) * 1.4;
+          if (i % 4 === 0) [ox, oy, oz] = [(Math.random() - 0.5) * jitter, (Math.random() - 0.5) * jitter, (Math.random() - 0.5) * jitter];
+          this.glow.emit(from.x + (to.x - from.x) * t + ox, from.y + (to.y - from.y) * t + oy, from.z + (to.z - from.z) * t + oz,
+            { count: 1, color: kind === 'zap' ? 0xfff27a : 0xbfe4ff, size: kind === 'zap' ? 0.35 : 0.9, life: 0.18, speed: 0.2, spread: 0.05 });
+        }
+        this.glow.emit(to.x, to.y, to.z, { count: 16, color: 0xfff6c0, size: 0.3, life: 0.35, speed: 9, gravity: 10 });
+        if (kind === 'lightning') {
+          this.flash.position.set(x, y + 3, z);
+          this.flash.intensity = 500;
+          shake(0.7);
+        }
+        break;
+      }
+      case 'tornado':
+        for (let i = 0; i < 9; i++) {
+          const h = Math.random() * 14;
+          const r = 1 + h * 0.34;
+          const a = Math.random() * Math.PI * 2;
+          this.soft.emit(x + Math.cos(a) * r, h, z + Math.sin(a) * r,
+            { count: 1, color: i % 3 ? 0xc9d6d4 : 0x9a8f80, size: 0.8 + h * 0.12, life: 0.45, speed: 0.3, alpha: 0.55, push: { x: -Math.sin(a) * 16, y: 3, z: Math.cos(a) * 16 } });
+        }
+        break;
+      case 'portal':
+        for (let i = 0; i < 36; i++) {
+          const a = (i / 36) * Math.PI * 2;
+          this.glow.emit(x + Math.cos(a) * s * 0.9, y + Math.sin(i * 1.7) * s * 0.8, z + Math.sin(a) * s * 0.9, { count: 1, color: 0xbfa4ff, size: 0.45, life: 0.6, speed: 0.6, up: 2 });
+        }
+        this.flash.position.set(x, y + 1, z);
+        this.flash.intensity = 120;
+        break;
+      case 'rock':
+        this.soft.emit(x, y, z, { count: Math.ceil(9 * s), color: 0x7a6a58, size: 0.5, life: 1, speed: s * 2, gravity: 20, spread: s * 0.6 });
+        this.soft.emit(x, y, z, { count: Math.ceil(5 * s), color: 0xbfb4a2, size: 1.2, life: 1.2, speed: s, grow: 2, alpha: 0.5 });
+        shake(s * 0.12);
+        break;
+      case 'dark':
+        for (let i = 0; i < 18; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 3 + Math.random() * 5;
+          const oy = (Math.random() - 0.5) * 6;
+          this.glow.emit(x + Math.cos(a) * r, y + oy, z + Math.sin(a) * r, { count: 1, color: 0x9a4dff, size: 0.5, life: 0.4, speed: 0.1, push: { x: -Math.cos(a) * r * 2.4, y: -oy * 2.4, z: -Math.sin(a) * r * 2.4 } });
+        }
+        this.soft.emit(x, y, z, { count: 2, color: 0x1a0f2e, size: 3, life: 0.3, speed: 0.2, alpha: 0.85 });
+        break;
       case 'boom':
         for (let i = 0; i < 70; i++) {
           const a = (i / 70) * Math.PI * 2;

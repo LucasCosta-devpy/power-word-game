@@ -1,14 +1,9 @@
 /** Modelo do herói (design original) com poses procedurais. */
 import * as THREE from 'three';
 import { PLAYER_FEET } from '../shared/constants';
+import { FORMS, type Form } from '../shared/forms';
 import { PlayerMode } from '../shared/protocol';
 import { FIXED, K, Kit, kitMaterial, type Ring } from './kit';
-
-const SUIT = 0x13969c;
-const SUIT_DARK = 0x0c5f68;
-const ACCENT = 0xff7a1a;
-const SKIN = 0xc98d62;
-const HAIR = 0x1b2033;
 
 const F = FIXED;
 const ringY = (list: [number, number, number, number?][]): Ring[] => list.map(([y, a, b, z]) => ({ at: [0, y, z ?? 0], a, b }));
@@ -25,44 +20,127 @@ export class Hero {
   private capeBase: Float32Array;
   private phase = 0;
   private lean = 0;
+  private material = kitMaterial({ local: true, rim: 0.45 });
+  private parts: THREE.Mesh[] = [];
+  private rings: THREE.Object3D | null = null;
+  form: Form = FORMS[0]!;
 
   constructor(scene: THREE.Object3D) {
-    const material = kitMaterial({ local: true, rim: 0.45 });
-    const part = (parent: THREE.Object3D, kit: Kit) => {
-      const mesh = new THREE.Mesh(kit.build(), material);
-      mesh.castShadow = true;
-      parent.add(mesh);
-      return mesh;
-    };
     // O corpo gira em torno do quadril quando voa.
     this.tilt.position.y = 0.95;
     this.body.position.y = -0.95;
     this.tilt.add(this.body);
     this.root.add(this.tilt);
+    const capeGeometry = new THREE.PlaneGeometry(0.6, 1.15, 5, 10).translate(0, -0.575, 0);
+    this.capeBase = Float32Array.from(capeGeometry.getAttribute('position').array);
+    this.cape = new THREE.Mesh(capeGeometry, new THREE.MeshStandardMaterial({ roughness: 0.6, side: THREE.DoubleSide }));
+    this.cape.position.set(0, 1.58, -0.2);
+    this.cape.castShadow = true;
+    this.body.add(this.cape);
+    this.build(this.form);
+    scene.add(this.root);
+  }
+
+  setForm(id: number) {
+    const form = FORMS[id];
+    if (form && form !== this.form) this.build(form);
+  }
+
+  /** Monta o corpo do avatar: mesmas juntas, cores e adereços diferentes. */
+  private build(form: Form) {
+    this.form = form;
+    const { suit, dark, accent, skin, hair, cape, bulk, extra } = form.look;
+    for (const mesh of this.parts) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    this.parts = [];
+    for (const limb of [...this.arms, ...this.legs]) limb.root.removeFromParent();
+    this.arms = [];
+    this.legs = [];
+    this.rings = null;
+    this.root.scale.setScalar(form.size);
+    this.body.scale.set(bulk, 1, bulk);
+    this.cape.visible = cape !== null;
+    if (cape !== null) (this.cape.material as THREE.MeshStandardMaterial).color.setHex(cape);
+
+    const part = (parent: THREE.Object3D, kit: Kit) => {
+      const mesh = new THREE.Mesh(kit.build(), this.material);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      this.parts.push(mesh);
+      return mesh;
+    };
+    const spike = (k: Kit, x: number, y: number, z: number, r: number, h: number, color: number, kind: number, tilt = 0, back = 0) =>
+      k.add(new THREE.ConeGeometry(r, h, 6).rotateZ(tilt).rotateX(back).translate(x, y, z), color, kind);
+    const stone = (k: Kit, x: number, y: number, z: number, r: number, color: number) =>
+      k.add(new THREE.IcosahedronGeometry(r, 0).rotateX(x * 7).rotateY(y * 5).translate(x, y, z), color, K.concrete + F);
 
     const trunk = new Kit();
-    trunk.loft('y', ringY([[0.86, 0.17, 0.12], [1.02, 0.17, 0.12], [1.2, 0.22, 0.14], [1.42, 0.32, 0.175], [1.55, 0.29, 0.15], [1.64, 0.1, 0.09]]), SUIT, K.cloth + F, 16, 2.6);
-    trunk.loft('y', ringY([[0.92, 0.185, 0.132], [1.02, 0.185, 0.132]]), ACCENT, K.paint + F, 16, 2.6);
-    trunk.loft('y', ringY([[0.8, 0.15, 0.11], [0.9, 0.18, 0.13], [0.93, 0.172, 0.122]]), SUIT_DARK, K.cloth + F, 14, 2.6);
-    // Emblema em forma de losango.
-    trunk.add(new THREE.OctahedronGeometry(0.105).scale(1, 1.35, 0.35).translate(0, 1.4, 0.175), 0xffc43d, K.glow + F);
-    trunk.add(new THREE.CylinderGeometry(0.075, 0.085, 0.14, 10).translate(0, 1.67, 0), SKIN, K.skin + F);
-    trunk.loft('y', ringY([[1.7, 0.06, 0.06, 0.02], [1.76, 0.125, 0.125, 0.01], [1.85, 0.155, 0.155], [1.96, 0.14, 0.145], [2.02, 0.07, 0.08]]), SKIN, K.skin + F, 16);
-    trunk.loft('y', ringY([[1.88, 0.163, 0.163, -0.015], [1.97, 0.155, 0.165, -0.01], [2.07, 0.09, 0.11, 0.01], [2.1, 0.02, 0.03, 0.03]]), HAIR, K.plain + F, 16);
-    trunk.box(0, 1.875, 0.148, 0.24, 0.06, 0.03, ACCENT, K.paint + F);
-    for (const s of [-1, 1]) {
-      trunk.box(s * 0.055, 1.875, 0.166, 0.05, 0.022, 0.008, 0xfff6e0, K.glow + F);
-      trunk.add(new THREE.SphereGeometry(0.115, 12, 8).scale(1.15, 0.8, 1).translate(s * 0.34, 1.53, 0), ACCENT, K.paint + F);
+    trunk.loft('y', ringY([[0.86, 0.17, 0.12], [1.02, 0.17, 0.12], [1.2, 0.22, 0.14], [1.42, 0.32, 0.175], [1.55, 0.29, 0.15], [1.64, 0.1, 0.09]]), suit, K.cloth + F, 16, 2.6);
+    trunk.loft('y', ringY([[0.92, 0.185, 0.132], [1.02, 0.185, 0.132]]), accent, K.paint + F, 16, 2.6);
+    trunk.loft('y', ringY([[0.8, 0.15, 0.11], [0.9, 0.18, 0.13], [0.93, 0.172, 0.122]]), dark, K.cloth + F, 14, 2.6);
+    trunk.add(new THREE.CylinderGeometry(0.075, 0.085, 0.14, 10).translate(0, 1.67, 0), skin, K.skin + F);
+    trunk.loft('y', ringY([[1.7, 0.06, 0.06, 0.02], [1.76, 0.125, 0.125, 0.01], [1.85, 0.155, 0.155], [1.96, 0.14, 0.145], [2.02, 0.07, 0.08]]), skin, K.skin + F, 16);
+    if (extra !== 'flame' && extra !== 'rock') trunk.loft('y', ringY([[1.88, 0.163, 0.163, -0.015], [1.97, 0.155, 0.165, -0.01], [2.07, 0.09, 0.11, 0.01], [2.1, 0.02, 0.03, 0.03]]), hair, K.plain + F, 16);
+    const eyes = extra === 'emblem' || extra === 'giant' ? 0xfff6e0 : accent;
+    if (extra === 'emblem') trunk.box(0, 1.875, 0.148, 0.24, 0.06, 0.03, accent, K.paint + F);
+    for (const s of [-1, 1]) trunk.box(s * 0.055, 1.875, 0.166, 0.05, 0.022, 0.008, eyes, K.glow + F);
+
+    if (extra === 'emblem') {
+      trunk.add(new THREE.OctahedronGeometry(0.105).scale(1, 1.35, 0.35).translate(0, 1.4, 0.175), 0xffc43d, K.glow + F);
+      for (const s of [-1, 1]) trunk.add(new THREE.SphereGeometry(0.115, 12, 8).scale(1.15, 0.8, 1).translate(s * 0.34, 1.53, 0), accent, K.paint + F);
+    } else if (extra === 'flame') {
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2;
+        spike(trunk, Math.cos(a) * 0.09, 2.08 + (i % 3) * 0.04, Math.sin(a) * 0.09 - 0.02, 0.06, 0.24, i % 2 ? hair : accent, K.glow + F, -Math.cos(a) * 0.35, Math.sin(a) * 0.35);
+      }
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) spike(trunk, s * (0.3 + i * 0.05), 1.62 + i * 0.03, -0.02, 0.06, 0.22 - i * 0.04, accent, K.glow + F, -s * 0.5);
+      for (const [x, y, w, h] of [[0, 1.36, 0.04, 0.24], [-0.1, 1.44, 0.14, 0.03], [0.11, 1.28, 0.12, 0.03]] as const) trunk.box(x, y, 0.176, w, h, 0.012, accent, K.glow + F);
+    } else if (extra === 'giant') {
+      for (const s of [-1, 1]) {
+        trunk.add(new THREE.SphereGeometry(0.19, 12, 8).scale(1.2, 0.85, 1.1).translate(s * 0.36, 1.55, 0), dark, K.concrete + F);
+        spike(trunk, s * 0.44, 1.75, 0, 0.06, 0.18, accent, K.paint + F, -s * 0.4);
+      }
+      trunk.box(0, 1.93, 0.14, 0.24, 0.045, 0.06, dark, K.plain + F);
+      trunk.box(0, 1.79, 0.145, 0.12, 0.035, 0.03, 0xf0ead8, K.plain + F);
+      trunk.box(0, 1.0, 0.14, 0.14, 0.12, 0.03, accent, K.metal + F);
+    } else if (extra === 'bolts') {
+      for (const s of [-1, 1]) spike(trunk, s * 0.15, 2.04, -0.03, 0.035, 0.3, accent, K.glow + F, -s * 0.6, -0.4);
+      for (const [x, y, t] of [[0.05, 1.45, 0.6], [-0.01, 1.36, -0.7], [0.05, 1.27, 0.6]] as const) trunk.add(new THREE.BoxGeometry(0.04, 0.15, 0.02).rotateZ(t).translate(x, y, 0.176), accent, K.glow + F);
+    } else if (extra === 'ice') {
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) spike(trunk, s * (0.3 + i * 0.07), 1.66 - i * 0.03, -0.03 - i * 0.03, 0.055, 0.32 - i * 0.07, accent, K.glass + F, -s * (0.25 + i * 0.3));
+      for (let i = -2; i <= 2; i++) spike(trunk, i * 0.055, 2.13 - Math.abs(i) * 0.02, 0.02, 0.028, 0.16 - Math.abs(i) * 0.03, accent, K.glow + F, -i * 0.2);
+    } else if (extra === 'rock') {
+      for (const s of [-1, 1]) {
+        stone(trunk, s * 0.36, 1.57, 0, 0.19, suit);
+        stone(trunk, s * 0.46, 1.47, -0.03, 0.12, dark);
+      }
+      stone(trunk, 0, 1.45, -0.17, 0.2, dark);
+      stone(trunk, 0.02, 2.02, -0.02, 0.13, dark);
+      for (const [x, y, t] of [[-0.07, 1.34, 0.5], [0.08, 1.42, -0.6], [0, 1.2, 0.1]] as const) trunk.add(new THREE.BoxGeometry(0.02, 0.17, 0.012).rotateZ(t).translate(x, y, 0.178), accent, K.glow + F);
+    } else if (extra === 'wind') {
+      trunk.add(new THREE.TorusGeometry(0.162, 0.016, 6, 22).rotateX(Math.PI / 2).translate(0, 1.93, -0.005), accent, K.glow + F);
+      trunk.add(new THREE.TorusGeometry(0.07, 0.016, 6, 18).translate(0, 1.4, 0.175), accent, K.glow + F);
+      const rings = new Kit();
+      rings.add(new THREE.TorusGeometry(0.52, 0.018, 5, 36, Math.PI * 1.5).rotateX(Math.PI / 2 + 0.25).translate(0, 1.25, 0), accent, K.glow + F);
+      rings.add(new THREE.TorusGeometry(0.42, 0.014, 5, 32, Math.PI * 1.3).rotateX(Math.PI / 2 - 0.3).rotateY(2.5).translate(0, 0.75, 0), 0xffffff, K.glow + F);
+      this.rings = part(this.body, rings);
+    } else {
+      trunk.loft('y', ringY([[1.6, 0.2, 0.17, -0.06], [1.85, 0.19, 0.19, -0.05], [2.05, 0.15, 0.17, -0.02], [2.17, 0.03, 0.05, -0.02]]), dark, K.cloth + F, 14);
+      trunk.add(new THREE.OctahedronGeometry(0.08).scale(1, 1, 0.4).translate(0, 1.42, 0.178), accent, K.glow + F);
     }
     part(this.body, trunk);
 
+    const fist = extra === 'giant' ? 1.7 : extra === 'rock' ? 1.45 : 1;
     for (const side of [-1, 1]) {
       const arm: Limb = { root: new THREE.Group(), joint: new THREE.Group() };
       arm.root.position.set(side * 0.4, 1.5, 0);
       arm.joint.position.y = -0.32;
-      part(arm.root, new Kit().loft('y', ringY([[-0.34, 0.072, 0.072], [-0.14, 0.098, 0.1], [0.02, 0.095, 0.095], [0.07, 0.04, 0.04]]), SUIT, K.cloth + F, 12));
-      const fore = new Kit().loft('y', ringY([[-0.28, 0.06, 0.058], [-0.12, 0.082, 0.08], [0.01, 0.07, 0.07]]), ACCENT, K.paint + F, 12);
-      fore.loft('y', ringY([[-0.44, 0.04, 0.03], [-0.38, 0.07, 0.055], [-0.28, 0.055, 0.045]]), SUIT_DARK, K.cloth + F, 12, 3);
+      part(arm.root, new Kit().loft('y', ringY([[-0.34, 0.072, 0.072], [-0.14, 0.098, 0.1], [0.02, 0.095, 0.095], [0.07, 0.04, 0.04]]), suit, K.cloth + F, 12));
+      const fore = new Kit().loft('y', ringY([[-0.28, 0.06 * fist, 0.058 * fist], [-0.12, 0.082 * fist, 0.08 * fist], [0.01, 0.07, 0.07]]), extra === 'rock' ? dark : accent, K.paint + F, 12);
+      fore.loft('y', ringY([[-0.44 - (fist - 1) * 0.1, 0.04 * fist, 0.03 * fist], [-0.38, 0.07 * fist, 0.055 * fist], [-0.28, 0.055 * fist, 0.045 * fist]]), extra === 'emblem' ? dark : skin, K.cloth + F, 12, 3);
+      if (extra === 'rock') stone(fore, side * 0.05, -0.16, 0.03, 0.09, suit);
       part(arm.joint, fore);
       arm.root.add(arm.joint);
       this.body.add(arm.root);
@@ -71,22 +149,14 @@ export class Hero {
       const leg: Limb = { root: new THREE.Group(), joint: new THREE.Group() };
       leg.root.position.set(side * 0.12, 0.9, 0);
       leg.joint.position.y = -0.43;
-      part(leg.root, new Kit().loft('y', ringY([[-0.46, 0.074, 0.076], [-0.2, 0.102, 0.11], [0.02, 0.112, 0.118]]), SUIT, K.cloth + F, 12));
-      const shin = new Kit().loft('y', ringY([[-0.42, 0.07, 0.075], [-0.2, 0.09, 0.095], [-0.08, 0.085, 0.088], [-0.06, 0.072, 0.074], [0.02, 0.076, 0.078]]), ACCENT, K.paint + F, 12);
-      shin.loft('z', [[-0.1, 0.07, 0.055], [0.02, 0.09, 0.075], [0.18, 0.075, 0.048]].map(([z, a, b]) => ({ at: [0, -0.42, z!], a: a!, b: b! })), SUIT_DARK, K.paint + F, 12, 3);
+      part(leg.root, new Kit().loft('y', ringY([[-0.46, 0.074, 0.076], [-0.2, 0.102, 0.11], [0.02, 0.112, 0.118]]), suit, K.cloth + F, 12));
+      const shin = new Kit().loft('y', ringY([[-0.42, 0.07, 0.075], [-0.2, 0.09, 0.095], [-0.08, 0.085, 0.088], [-0.06, 0.072, 0.074], [0.02, 0.076, 0.078]]), accent, K.paint + F, 12);
+      shin.loft('z', [[-0.1, 0.07, 0.055], [0.02, 0.09, 0.075], [0.18, 0.075, 0.048]].map(([z, a, b]) => ({ at: [0, -0.42, z!], a: a!, b: b! })), dark, K.paint + F, 12, 3);
       part(leg.joint, shin);
       leg.root.add(leg.joint);
       this.body.add(leg.root);
       this.legs.push(leg);
     }
-
-    const capeGeometry = new THREE.PlaneGeometry(0.6, 1.15, 5, 10).translate(0, -0.575, 0);
-    this.capeBase = Float32Array.from(capeGeometry.getAttribute('position').array);
-    this.cape = new THREE.Mesh(capeGeometry, new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.6, side: THREE.DoubleSide }));
-    this.cape.position.set(0, 1.58, -0.2);
-    this.cape.castShadow = true;
-    this.body.add(this.cape);
-    scene.add(this.root);
   }
 
   /** Posição de um dos olhos no mundo (lado -1 ou 1). */
@@ -156,6 +226,7 @@ export class Hero {
         elbow[0] = -1.8;
       }
     }
+    if (this.rings) this.rings.rotation.y = time * 4;
     this.lean += (lean - this.lean) * Math.min(1, dt * 9);
     this.tilt.rotation.x = this.lean;
     const smooth = Math.min(1, dt * 18);

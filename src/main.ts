@@ -272,6 +272,7 @@ function frame(now: number) {
   const [x, z] = [s[H.px]!, s[H.pz]!];
   hud.updateWorld(x, z, input.yaw);
   hud.updateStatus(s[H.hour]!, s[H.fame]!);
+  hud.updateForm(s[H.form]!);
   updateInspection(s, dt);
   let people = 0;
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
@@ -320,6 +321,7 @@ const toggleFullscreen = () => {
 
 async function boot() {
   bindSettings();
+  hud.buildAvatars();
   const save = await readSave();
   const newGame = $('btn-play');
   const resumeGame = $('btn-continue');
@@ -355,6 +357,12 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyP') hud.togglePerf();
     if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
+    if (e.code === 'KeyT' && playing) $('avatars').hidden = !$('avatars').hidden;
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (digit && playing && !view.orbit.active) {
+      send({ t: 'form', id: Number(digit[1]) - 1 });
+      $('avatars').hidden = true;
+    }
     if (e.code === 'KeyI' && playing) {
       inspecting = !inspecting;
       $('card').hidden = !inspecting;
@@ -375,6 +383,7 @@ if (import.meta.env.DEV) {
       teleport: (x: number, y: number, z: number) => send({ t: 'debug', teleport: new THREE.Vector3(x, y, z) }),
       orbit: () => view.orbit.active && { theme: view.orbit.info.theme, km: view.orbit.info.altitudeKm, canLand: view.orbit.info.canLand },
       zoom: (steps: number) => input.zoomBy(steps),
+      form: (id: number) => send({ t: 'form', id }),
       state: () => curr && { x: curr[H.px]!, y: curr[H.py]!, z: curr[H.pz]!, mode: curr[H.mode]!, holding: curr[H.holding]!, debris: curr[H.debris]!, simMs: curr[H.simMs]!, fps, yaw: input.yaw },
     },
   });

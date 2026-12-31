@@ -1,4 +1,4 @@
-import { DEBRIS_MAX, MAX_ANIMALS, MAX_CARS, MAX_FALLEN, MAX_PEDS } from './constants';
+import { DEBRIS_MAX, MAX_ANIMALS, MAX_CARS, MAX_FALLEN, MAX_PEDS, MAX_SHOTS } from './constants';
 import type { Vec3 } from './math';
 
 /** Entrada do jogador. Campos *Pressed/*Released são bordas, consumidas em um passo. */
@@ -31,7 +31,8 @@ export const emptyInput = (): InputState => ({
   aimOrigin: { x: 0, y: 5, z: 0 }, aimDir: { x: 0, y: 0, z: 1 },
 });
 
-export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath';
+export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
@@ -73,7 +74,7 @@ export const H = {
   /** Supervelocidade ligada; visão de calor ativa e onde o raio termina. */
   turbo: 17, beam: 18, bx: 19, by: 20, bz: 21,
   /** Relógio do jogo (0 a 24) e fama (-100 vilão, 100 herói). */
-  hour: 22, fame: 23, size: 24,
+  hour: 22, fame: 23, form: 24, size: 25,
 } as const;
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
@@ -92,7 +93,10 @@ export const PEDS_AT = CARS_AT + MAX_CARS * CAR_STRIDE;
 export const ANIMALS_AT = PEDS_AT + MAX_PEDS * PED_STRIDE;
 export const FALLEN_AT = ANIMALS_AT + MAX_ANIMALS * ANIMAL_STRIDE;
 export const DEBRIS_AT = FALLEN_AT + MAX_FALLEN * FALLEN_STRIDE;
-export const SNAPSHOT_LENGTH = DEBRIS_AT + DEBRIS_MAX * DEBRIS_STRIDE;
+/** [tipo (-1 = vazio), x y z, raio] */
+export const SHOT_STRIDE = 5;
+export const SHOTS_AT = DEBRIS_AT + DEBRIS_MAX * DEBRIS_STRIDE;
+export const SNAPSHOT_LENGTH = SHOTS_AT + MAX_SHOTS * SHOT_STRIDE;
 
 export const SAVE_VERSION = 3;
 
@@ -102,7 +106,7 @@ export interface SaveData {
   version: number;
   seed: number;
   savedAt: number;
-  player: { x: number; y: number; z: number; health: number; flying: boolean };
+  player: { x: number; y: number; z: number; health: number; flying: boolean; form?: number };
   /** [quarteirão, módulos destruídos] */
   broken: [number, number[]][];
   /** [quarteirão, objetos derrubados] */
@@ -127,6 +131,7 @@ export type ToWorker =
   | { t: 'save' }
   /** Desce do espaço sobre outro ponto do mundo. */
   | { t: 'travel'; to: Vec3 }
+  | { t: 'form'; id: number }
   | { t: 'buffer'; buffer: ArrayBuffer }
   | { t: 'inspect'; target: 'ped' | 'animal'; slot: number }
   /** Atalho só de desenvolvimento, usado para gerar as capturas de tela. */

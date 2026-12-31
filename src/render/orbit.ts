@@ -99,6 +99,13 @@ export class Orbit {
     this.scene.add(this.holder);
   }
 
+  /** O avatar acompanha o herói também no espaço. */
+  setForm(id: number) {
+    this.hero.setForm(id);
+    // No globo o herói tem sempre o mesmo tamanho.
+    this.hero.root.scale.setScalar(1);
+  }
+
   resize(aspect: number) {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();

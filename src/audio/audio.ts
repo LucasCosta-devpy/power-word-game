@@ -16,6 +16,14 @@ const SOUNDS: Partial<Record<FxKind, Burst[]>> = {
   boom: [{ freq: 1800, type: 'lowpass', duration: 0.12, gain: 1.6 }, { freq: 180, type: 'lowpass', duration: 1.4, gain: 1.8, sweep: 35 }],
   breath: [{ freq: 500, type: 'bandpass', duration: 0.8, gain: 1.1, sweep: 2400 }],
   spark: [{ freq: 4200, type: 'highpass', duration: 0.06, gain: 0.12 }],
+  fire: [{ freq: 900, type: 'lowpass', duration: 0.5, gain: 0.7, sweep: 120 }],
+  ice: [{ freq: 6000, type: 'highpass', duration: 0.25, gain: 0.25 }, { freq: 1500, type: 'bandpass', duration: 0.2, gain: 0.2 }],
+  zap: [{ freq: 3600, type: 'bandpass', duration: 0.14, gain: 0.45, sweep: 900 }],
+  lightning: [{ freq: 5000, type: 'highpass', duration: 0.2, gain: 0.9 }, { freq: 300, type: 'lowpass', duration: 1.8, gain: 1.5, sweep: 40 }],
+  tornado: [{ freq: 380, type: 'bandpass', duration: 0.5, gain: 0.5, sweep: 700 }],
+  portal: [{ freq: 700, type: 'bandpass', duration: 0.5, gain: 0.7, sweep: 3500 }],
+  rock: [{ freq: 250, type: 'lowpass', duration: 0.5, gain: 1, sweep: 60 }],
+  dark: [{ freq: 130, type: 'lowpass', duration: 0.4, gain: 0.7 }],
 };
 
 const ENGINES = 6;

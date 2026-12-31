@@ -2,6 +2,7 @@
 import { blockIndex } from '../shared/constants';
 import { H, Hint, PlayerMode, type Card } from '../shared/protocol';
 import type { OrbitInfo } from '../render/orbit';
+import { FORMS } from '../shared/forms';
 import { THEMES } from '../shared/themes';
 import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
 
@@ -23,6 +24,7 @@ export class Hud {
   private nextBubble = 0;
   private toastTimer = 0;
   private lastHealth = 100;
+  private form = -1;
   private place = '';
   private bannerTimer = 0;
 
@@ -132,6 +134,32 @@ export class Hud {
     el.hidden = !show;
     if (show) el.textContent = `${Math.round(speed * 3.6)} km/h · ${Math.round(altitude)} m${speed > 90 ? ' · SUPERSÔNICO' : ''}`;
     $('power-speed').classList.toggle('on', turbo);
+  }
+
+  /** A tabela de avatares, montada uma vez. */
+  buildAvatars() {
+    const grid = $('avatar-grid');
+    FORMS.forEach((f, i) => {
+      const card = document.createElement('div');
+      card.className = 'avatar';
+      card.style.setProperty('--c', `#${f.color.toString(16).padStart(6, '0')}`);
+      const bar = (label: string, v: number) => `<p class="stat"><span>${label}</span><em>${'■'.repeat(v)}<s>${'■'.repeat(5 - v)}</s></em></p>`;
+      // Conteúdo fixo do próprio jogo.
+      card.innerHTML = `<kbd>${i + 1}</kbd><strong>${f.name}</strong><small>${f.title}</small>${bar('Força', f.stats[0])}${bar('Velocidade', f.stats[1])}${bar('Defesa', f.stats[2])}<p><b>V</b> ${f.primary}</p><p><b>G</b> ${f.secondary}</p><p class="fly">${f.flies ? 'Voa' : 'Não voa'}</p>`;
+      grid.append(card);
+    });
+  }
+
+  /** Mostra o avatar atual no painel de poderes e na tabela. */
+  updateForm(id: number) {
+    if (id === this.form) return;
+    this.form = id;
+    const f = FORMS[id]!;
+    $('form-name').textContent = f.name;
+    $('form-v').textContent = f.primary;
+    $('form-g').textContent = f.secondary;
+    this.flight.hidden = !f.flies;
+    [...$('avatar-grid').children].forEach((c, i) => c.classList.toggle('current', i === id));
   }
 
   /** Relógio e reputação. */
