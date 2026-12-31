@@ -24,6 +24,7 @@ export class Hud {
   private toastEl = $('toast');
   private bubbles: { el: HTMLDivElement; ped: number; until: number }[] = [];
   private nextBubble = 0;
+  private tagAt: { x: number; y: number } | null = null;
   private toastTimer = 0;
   private lastHealth = 100;
   private form = -1;
@@ -67,7 +68,7 @@ export class Hud {
 
   updateBubbles(time: number, project: (ped: number, out: { x: number; y: number }) => boolean) {
     const out = { x: 0, y: 0 };
-    const placed: { x: number; y: number }[] = [];
+    const placed: { x: number; y: number }[] = this.tagAt ? [this.tagAt] : [];
     for (const b of this.bubbles) {
       const visible = b.until > time && project(b.ped, out);
       b.el.hidden = !visible;
@@ -253,6 +254,7 @@ export class Hud {
   updateTag(text: string | null, x = 0, y = 0) {
     const el = $('tag');
     el.hidden = !text;
+    this.tagAt = text ? { x, y } : null;
     if (!text) return;
     if (el.textContent !== text) el.textContent = text;
     el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;

@@ -35,14 +35,16 @@ export class Sfx {
   private master!: GainNode;
   private noise!: AudioBuffer;
   private wind!: { gain: GainNode; filter: BiquadFilterNode };
-  private hum!: GainNode;
   private laser!: GainNode;
-  private crowd!: GainNode;
   private engines: { osc: OscillatorNode; sub: OscillatorNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode }[] = [];
   private lastPlayed = new Map<string, number>();
   private volume = 0.6;
   private listener: Listener = { x: 0, y: 0, z: 0, yaw: 0 };
   private nextBird = 0;
+  private nextPass = 0;
+  private nextHorn = 0;
+  private nextChat = 0;
+  private nextScream = 0;
   private nextSpeech = 0;
   /** Falas em voz alta com a voz do sistema, quando houver uma em português. */
   speech = true;
@@ -75,24 +77,6 @@ export class Sfx {
       return { gain, filter };
     };
     this.wind = loop('bandpass', 400, 1);
-    // Ronco distante do trânsito e burburinho de gente.
-    this.hum = loop('lowpass', 210, 0.7).gain;
-    this.crowd = ctx.createGain();
-    this.crowd.gain.value = 0;
-    this.crowd.connect(this.master);
-    for (const [freq, rate] of [[380, 3.1], [620, 4.3], [950, 2.3]] as const) {
-      const voice = loop('bandpass', freq, 5);
-      voice.gain.disconnect();
-      voice.gain.gain.value = 0.5;
-      voice.gain.connect(this.crowd);
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = rate;
-      const depth = ctx.createGain();
-      depth.gain.value = 0.45;
-      lfo.connect(depth).connect(voice.gain.gain);
-      lfo.start();
-    }
-
     // Zumbido da visão de calor.
     this.laser = ctx.createGain();
     this.laser.gain.value = 0;
@@ -244,6 +228,13 @@ export class Sfx {
       }
       return;
     }
+    if (kind === 'cheer' || kind === 'scream') {
+      if (this.ctx && this.throttle(kind, 1.5)) {
+        const at = this.place(x, y, z, 30);
+        if (at.gain > 0.03) this.uproar(kind, at.gain, at.pan);
+      }
+      return;
+    }
     const bursts = SOUNDS[kind];
     // Evita dezenas de sons iguais no mesmo instante.
     if (!this.ctx || !bursts || !this.throttle(kind, 0.07)) return;
@@ -311,19 +302,43 @@ export class Sfx {
     }
   }
 
-  /** No espaço não há ar: tudo se cala, menos um zumbido grave. */
+  /** No espaço não há ar: tudo se cala. */
   silence() {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    for (const gain of [this.crowd.gain, this.laser.gain, ...this.engines.map((e) => e.gain.gain)]) gain.setTargetAtTime(0, now, 0.4);
-    this.wind.gain.gain.setTargetAtTime(0.01, now, 0.4);
-    this.wind.filter.frequency.setTargetAtTime(120, now, 0.4);
-    this.hum.gain.setTargetAtTime(0.1, now, 0.8);
+    for (const gain of [this.wind.gain.gain, this.laser.gain, ...this.engines.map((e) => e.gain.gain)]) gain.setTargetAtTime(0, now, 0.4);
+  }
+
+  /** Uma frase de voz sem palavras: sílabas com o formato de vogais. */
+  private voice(pitch: number, syllables: number, gain: number, pan: number, at = 0) {
+    for (let i = 0; i < syllables; i++) {
+      const f = pitch * (0.85 + Math.random() * 0.35);
+      const vowel = [650, 450, 900, 350, 1100][Math.floor(Math.random() * 5)]!;
+      this.tone({ type: 'sawtooth', freqs: [f, f * (0.85 + Math.random() * 0.3)], duration: 0.09 + Math.random() * 0.08, gain, pan, at: at + i * 0.14, filter: vowel, q: 4 });
+    }
+  }
+
+  private scream(gain: number, pan: number, at = 0) {
+    const f = 480 + Math.random() * 520;
+    this.tone({ type: 'sawtooth', freqs: [f, f * 1.7, f * 1.15], duration: 0.5 + Math.random() * 0.5, gain, pan, at, filter: 1300 + Math.random() * 600, q: 2, vibrato: 7 + Math.random() * 5 });
+  }
+
+  /** Gritaria (susto) ou comemoração de várias pessoas ao mesmo tempo. */
+  private uproar(kind: 'cheer' | 'scream', gain: number, pan: number) {
+    for (let i = 0; i < 9; i++) {
+      const side = Math.max(-1, Math.min(1, pan + Math.random() * 0.8 - 0.4));
+      const at = Math.random() * 0.9;
+      if (kind === 'scream') this.scream(0.5 * gain, side, at);
+      else {
+        const f = 170 + Math.random() * 230;
+        this.tone({ type: 'sawtooth', freqs: [f, f * 1.6, f * 1.45], duration: 0.55 + Math.random() * 0.4, gain: 0.45 * gain, pan: side, at, filter: 700 + Math.random() * 500, q: 2.5 });
+      }
+    }
   }
 
   /** Atualiza o ambiente e os motores a partir do estado atual do mundo. */
-  update(s: Float32Array, listener: Listener, scene: { city: boolean; people: number }) {
+  update(s: Float32Array, listener: Listener, scene: { city: boolean; people: number; panic: number }) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     this.listener = listener;
@@ -331,14 +346,38 @@ export class Sfx {
     const speed = Math.hypot(s[H.vx]!, s[H.vy]!, s[H.vz]!);
     const height = Math.max(0, s[H.py]! - 2);
     const ground = 1 / (1 + (height / 30) ** 2);
-    this.wind.gain.gain.setTargetAtTime(Math.min(0.5, Math.max(0, speed - 8) / 80) + 0.012 + Math.min(0.06, height / 900), now, 0.15);
+    // Vento só quando o herói está mesmo cortando o ar.
+    this.wind.gain.gain.setTargetAtTime(Math.min(0.45, Math.max(0, speed - 14) / 90), now, 0.15);
     this.wind.filter.frequency.setTargetAtTime(300 + speed * 18, now, 0.1);
-    this.hum.gain.setTargetAtTime((scene.city ? 0.22 : 0.03) * (0.4 + 0.6 * ground), now, 0.8);
-    this.crowd.gain.setTargetAtTime(Math.min(0.2, scene.people * 0.022) * ground, now, 0.5);
 
     if (now > this.nextBird) {
-      this.nextBird = now + (scene.city ? 3 : 1.1) + Math.random() * 3;
-      this.chirp(Math.random() * 1.6 - 0.8, 0.045 * ground);
+      this.nextBird = now + (scene.city ? 4 : 1.4) + Math.random() * 4;
+      this.chirp(Math.random() * 1.6 - 0.8, 0.04 * ground);
+    }
+    if (scene.city && ground > 0.15) {
+      // Carros passando ao longe: um motor que chega agudo e se vai grave.
+      if (now > this.nextPass) {
+        this.nextPass = now + 0.5 + Math.random() * 1.4;
+        const f = 55 + Math.random() * 75;
+        this.tone({ type: 'sawtooth', freqs: [f * 1.25, f * 1.2, f * 0.8], duration: 1.6 + Math.random() * 1.8, gain: (0.05 + Math.random() * 0.06) * ground, pan: Math.random() * 1.8 - 0.9, filter: 420 + Math.random() * 300 });
+      }
+      if (now > this.nextHorn) {
+        this.nextHorn = now + 4 + Math.random() * 9;
+        const [pan, f] = [Math.random() * 1.8 - 0.9, 320 + Math.random() * 180];
+        for (const at of Math.random() < 0.4 ? [0, 0.28] : [0]) {
+          for (const k of [1, 1.26]) this.tone({ type: 'square', freqs: [f * k, f * k], duration: 0.22, gain: 0.03 * ground, pan, at, filter: 1500 });
+        }
+      }
+    }
+    // Conversa em volta: quanto mais gente, mais vozes.
+    if (scene.people && now > this.nextChat) {
+      this.nextChat = now + 0.25 + (2.2 / (1 + scene.people * 0.35)) * Math.random();
+      const low = Math.random() < 0.5;
+      this.voice(low ? 100 + Math.random() * 50 : 180 + Math.random() * 80, 2 + Math.floor(Math.random() * 5), (0.08 + Math.random() * 0.1) * ground, Math.random() * 1.6 - 0.8);
+    }
+    if (scene.panic && now > this.nextScream) {
+      this.nextScream = now + 0.15 + (1.6 / scene.panic) * Math.random();
+      this.scream((0.12 + Math.random() * 0.2) * ground, Math.random() * 1.6 - 0.8);
     }
 
     this.laser.gain.setTargetAtTime(s[H.beam] === 1 ? 0.22 : 0, now, 0.03);
@@ -361,7 +400,7 @@ export class Sfx {
       e.osc.frequency.setTargetAtTime(f, now, 0.12);
       e.sub.frequency.setTargetAtTime(f * 0.503, now, 0.12);
       e.filter.frequency.setTargetAtTime(180 + car.speed * 34, now, 0.12);
-      e.gain.gain.setTargetAtTime(0.11 * car.gain * (heavy ? 1.35 : 1), now, 0.12);
+      e.gain.gain.setTargetAtTime(0.19 * car.gain * (heavy ? 1.35 : 1), now, 0.12);
       e.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, car.pan)), now, 0.1);
     });
   }

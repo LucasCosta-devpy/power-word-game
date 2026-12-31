@@ -7,7 +7,7 @@ import { DEFAULT_SEED, DT, MAX_CARS, SPACE_ALT, blockIndex } from './shared/cons
 import { lerp, lerpAngle } from './shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, SHOTS_AT, SHOT_STRIDE, SNAPSHOT_LENGTH, THREATS_AT, THREAT_STRIDE, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
+  PEDS_AT, PedState, PED_STRIDE, SHOTS_AT, SHOT_STRIDE, SNAPSHOT_LENGTH, THREATS_AT, THREAT_STRIDE, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
 import { findPerson, fullName } from './shared/society';
 import { isCity } from './shared/worldgen';
@@ -275,18 +275,26 @@ function frame(now: number) {
   if (view.orbit.active) return;
 
   hud.update(s);
+  // Primeiro o nome na mira: os balões se afastam dele.
+  updateInspection(s, dt);
   hud.updateBubbles(time, (ped, out) => view.projectPed(ped, s, out));
   const [x, z] = [s[H.px]!, s[H.pz]!];
   hud.updateWorld(x, z, input.yaw);
   hud.updateStatus(s[H.hour]!, s[H.fame]!);
   hud.updateForm(s[H.form]!);
   hud.updateStory(s, time, input.yaw);
-  updateInspection(s, dt);
   let people = 0;
-  for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
+  let panic = 0;
+  for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) {
+    if (!s[at]) continue;
+    const d = Math.hypot(s[at + 1]! - x, s[at + 3]! - z);
+    const state = s[at + 5]!;
+    if (state === PedState.Flee || state === PedState.Cower) { if (d < 35) panic++; }
+    else if (d < 18) people++;
+  }
   const camera = view.camera.position;
   hud.updateFlight(Math.hypot(s[H.vx]!, s[H.vy]!, s[H.vz]!), s[H.py]! - 1, s[H.turbo] === 1);
-  sfx.update(s, { x: camera.x, y: camera.y, z: camera.z, yaw: input.yaw }, { city: isCity(blockIndex(x), blockIndex(z)), people });
+  sfx.update(s, { x: camera.x, y: camera.y, z: camera.z, yaw: input.yaw }, { city: isCity(blockIndex(x), blockIndex(z)), people, panic });
   perfTimer += dt;
   if (perfTimer > 0.25) {
     perfTimer = 0;
