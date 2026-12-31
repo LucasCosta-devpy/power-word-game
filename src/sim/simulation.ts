@@ -11,7 +11,8 @@ import {
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
 import { THREATS, ThreatKind, ThreatState, isHostile, isLaw } from '../shared/threats';
-import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
+import { ChunkKind, SPAWN, generateBlock, isWater, terrainMesh, type BlockDef } from '../shared/worldgen';
+import { Construction } from './construction';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
 import { DebrisPool } from './debris';
@@ -41,6 +42,10 @@ export class Simulation {
   readonly shots: Shots;
   readonly threats: Threats;
   readonly story: Story;
+  readonly construction: Construction;
+  /** Colisores do relevo, por quarteirão de serra. */
+  private terrain = new Map<number, RAPIER.Collider>();
+  private splashWait = 0;
   /** Último passo em que o herói atacou algo. */
   private attackedAt = -999;
   /** Quarteirões com física ativa. */
@@ -98,6 +103,7 @@ export class Simulation {
     };
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
+    this.construction = new Construction(this.ctx, this.destruction, this.pedestrians);
     this.player = new Player(this.ctx, {
       debris: this.debris, vehicles: this.vehicles, props: this.props,
       impact: (c, r, p, d) => this.impact(c, r, p, d),
@@ -218,6 +224,13 @@ export class Simulation {
         if (ring(def.i, def.j) <= SIM_RADIUS + 1) continue;
         this.destruction.unload(key);
         this.props.unload(key);
+        this.construction.unload(key);
+        const ground = this.terrain.get(key);
+        if (ground) {
+          this.ctx.registry.delete(ground.handle);
+          this.ctx.world.removeCollider(ground, false);
+          this.terrain.delete(key);
+        }
         this.blocks.delete(key);
       }
       for (const key of this.populated) {
@@ -232,6 +245,13 @@ export class Simulation {
       const c = keyCoords(this.queue.shift()!);
       const def = generateBlock(this.seed, c.i, c.j);
       this.blocks.set(def.key, def);
+      if (def.kind === 'montanha') {
+        const mesh = terrainMesh(def.i, def.j);
+        const collider = this.ctx.world.createCollider(this.ctx.R.ColliderDesc.trimesh(mesh.position, mesh.index).setFriction(0.9).setCollisionGroups(GROUPS.static));
+        this.ctx.registry.set(collider.handle, { type: 'ground', i: 0 });
+        this.terrain.set(def.key, collider);
+      }
+      this.construction.prepare(def);
       this.destruction.load(def);
       this.props.load(def);
       this.vehicles.loadBlock(def);
@@ -659,6 +679,8 @@ export class Simulation {
     this.updateBlast();
     this.threats.update(DT, this.stepCount);
     this.story.update(DT);
+    this.construction.update(this.stepCount, this.blocks, this.player.pos, this.attackedAt);
+    this.wade();
     if (this.stepCount % 30 === 0) {
       this.debris.updateAdaptive(this.player.pos);
       this.props.updateAdaptive(this.player.pos);
@@ -666,6 +688,18 @@ export class Simulation {
     this.ctx.world.step();
     this.vehicles.postStep(DT);
     this.stepMs = this.stepMs * 0.9 + (performance.now() - start) * 0.1;
+  }
+
+  /** Na água o herói nada: devagar e espirrando. */
+  private wade() {
+    const p = this.player;
+    const wet = p.pos.y < 2 && isWater(p.pos.x, p.pos.z);
+    p.wading = wet;
+    this.splashWait -= DT;
+    if (wet && this.splashWait <= 0 && Math.hypot(p.vel.x, p.vel.z) > 1.5) {
+      this.splashWait = 0.18;
+      this.ctx.events.push({ t: 'fx', kind: 'splash', x: p.pos.x, y: 0.3, z: p.pos.z, s: Math.min(3, Math.hypot(p.vel.x, p.vel.z) / 12 + 0.6) });
+    }
   }
 
   takeEvents(): SimEvent[] {
@@ -750,11 +784,12 @@ export class Simulation {
       const at = PEDS_AT + i * PED_STRIDE;
       out[at] = ped ? ped.uid : 0;
       if (!ped) return;
-      out[at + 1] = ped.x; out[at + 2] = 0; out[at + 3] = ped.z;
+      out[at + 1] = ped.x; out[at + 2] = ped.y; out[at + 3] = ped.z;
       out[at + 4] = ped.yaw;
       out[at + 5] = ped.state;
       out[at + 6] = ped.person;
       out[at + 7] = ped.gesture;
+      out[at + 8] = ped.role;
     });
     this.animals.slots.forEach((a, i) => {
       const at = ANIMALS_AT + i * ANIMAL_STRIDE;

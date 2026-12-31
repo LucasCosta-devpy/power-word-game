@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { BLOCK, CELL, LEVEL, PITCH, blockCenter, blockIndex, blockKey } from '../shared/constants';
 import { THEMES } from '../shared/themes';
-import { isCity, layoutBlock, themeOf, type BuildingPlan } from '../shared/worldgen';
+import { isCity, layoutBlock, terrainHeight, themeOf, type BuildingPlan } from '../shared/worldgen';
 import type { City } from './city';
 
 const MAX_BOXES = 24000;
@@ -53,6 +53,7 @@ export class Horizon {
   private boxes: THREE.InstancedMesh;
   private roofs: THREE.InstancedMesh;
   private trees: THREE.InstancedMesh;
+  private peaks: THREE.InstancedMesh;
   private layouts = new Map<number, ReturnType<typeof layoutBlock>>();
   private matrix = new THREE.Matrix4();
   private color = new THREE.Color();
@@ -66,6 +67,7 @@ export class Horizon {
     this.boxes = instanced(scene, new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), facadeMaterial(), MAX_BOXES);
     this.roofs = instanced(scene, new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), MAX_ROOFS);
     this.trees = instanced(scene, new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ flatShading: true }), MAX_TREES);
+    this.peaks = instanced(scene, new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), 2400);
   }
 
   refresh() {
@@ -106,7 +108,7 @@ export class Horizon {
   }
 
   private rebuild(pi: number, pj: number) {
-    this.boxes.count = this.roofs.count = this.trees.count = 0;
+    this.boxes.count = this.roofs.count = this.trees.count = this.peaks.count = 0;
     const r = this.radius;
     // Em anéis: se faltar espaço, quem some é o mais distante.
     for (let ring = 0; ring <= r; ring++) {
@@ -117,6 +119,17 @@ export class Horizon {
           const j = pj + b;
           if (this.city.has(blockKey(i, j))) continue;
           const layout = this.layout(i, j);
+          if (layout.kind === 'montanha') {
+            // De longe, cada quarteirão de serra é um pico.
+            const h = terrainHeight(blockCenter(i), blockCenter(j));
+            if (h > 4) this.put(this.peaks, blockCenter(i), -1, blockCenter(j), PITCH * 0.85, h * 1.15, PITCH * 0.85, this.color.setHex(h > 30 ? 0x8a857c : 0x5f7f4a));
+            if (h > 44) this.put(this.peaks, blockCenter(i), h * 0.8, blockCenter(j), PITCH * 0.28, h * 0.37, PITCH * 0.28, this.color.setHex(0xeef2f6));
+            continue;
+          }
+          if (layout.kind === 'rio' || layout.kind === 'mar' || layout.kind === 'lua') {
+            layout.buildings.forEach((plan, n) => this.building(plan, layout.theme, this.city.standing(blockKey(i, j), n)));
+            continue;
+          }
           const key = blockKey(i, j);
           layout.buildings.forEach((plan, n) => this.building(plan, layout.theme, this.city.standing(key, n)));
           const trees = layout.kind === 'parque' ? 9 : layout.kind === 'mata' ? 8 : layout.kind === 'residencial' ? 3 : layout.kind === 'praca' ? 4 : isCity(i, j) ? 0 : 2;
@@ -131,7 +144,7 @@ export class Horizon {
         }
       }
     }
-    for (const mesh of [this.boxes, this.roofs, this.trees]) {
+    for (const mesh of [this.boxes, this.roofs, this.trees, this.peaks]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
     }

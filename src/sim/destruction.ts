@@ -84,6 +84,21 @@ export class Destruction {
     }
   }
 
+  /** Um pedreiro repõe uma peça: ela volta a ter colisor e resistência. */
+  restore(key: number, local: number): boolean {
+    const block = this.loaded.get(key);
+    if (!block || block.alive[local]) return false;
+    const { R, world, registry } = this.ctx;
+    const c = block.def.chunks[local]!;
+    const collider = world.createCollider(R.ColliderDesc.cuboid(c.hx, c.hy, c.hz).setTranslation(c.x, c.y, c.z).setCollisionGroups(GROUPS.static));
+    block.colliders[local] = collider;
+    block.alive[local] = 1;
+    block.hp[local] = STRENGTH[c.kind];
+    registry.set(collider.handle, { type: 'chunk', i: chunkId(key, local) });
+    this.destroyed.get(key)?.delete(local);
+    return true;
+  }
+
   unload(key: number) {
     const block = this.loaded.get(key);
     if (!block) return;

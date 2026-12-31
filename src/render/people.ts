@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MAX_PEDS } from '../shared/constants';
 import { clamp } from '../shared/math';
-import { Gesture, H, PEDS_AT, PED_STRIDE, PedState } from '../shared/protocol';
+import { Gesture, H, PEDS_AT, PED_STRIDE, PedState, Role } from '../shared/protocol';
 import { findPerson, lookOf, type Look } from '../shared/society';
 import { FIXED, K, Kit, kitMaterial, type Ring } from './kit';
 import { Batch, Rig, gait, walkCycle } from './rig';
@@ -58,6 +58,9 @@ function kits() {
   hat.box(0, 1.828, 0.2, 0.2, 0.022, 0.13, WHITE, K.cloth);
   const backpack = new Kit().loft('y', ringY([[1.02, 0.11, 0.05, -0.17], [1.16, 0.165, 0.095, -0.2], [1.4, 0.15, 0.085, -0.19], [1.47, 0.07, 0.04, -0.16]]), WHITE, K.cloth, 12, 3.4);
   for (const s of [-1, 1]) backpack.box(s * 0.11, 1.32, 0.135, 0.035, 0.34, 0.02, 0x2a2d36, K.cloth + F);
+  const helmet = new Kit().add(new THREE.SphereGeometry(0.235, 16, 12).translate(0, 1.76, 0), 0xf4f6f8, K.paint + F);
+  helmet.add(new THREE.SphereGeometry(0.19, 14, 10).scale(1, 0.8, 0.5).translate(0, 1.76, 0.165), 0x1c3350, K.darkGlass + F);
+  const tank = new Kit().box(0, 1.27, -0.23, 0.34, 0.5, 0.2, 0xe8ebee, K.paint + F);
   const cane = new Kit().box(0, -0.98, 0.04, 0.032, 0.72, 0.032, 0x6b4a2a, K.plain + F).box(0, -0.62, 0.075, 0.035, 0.035, 0.11, 0x3a2a18, K.plain + F);
 
   const thigh = new Kit().loft('y', ringY([[-0.45, 0.064, 0.066], [-0.2, 0.086, 0.09], [0, 0.1, 0.108], [0.04, 0.05, 0.05]]), WHITE, K.cloth, 12);
@@ -70,13 +73,19 @@ function kits() {
   ball(forearm, 0, -0.575, 0.032, 0.018, WHITE, K.skin, 1, 1.6, 1);
   const phone = new Kit().box(0, -0.6, 0.06, 0.085, 0.155, 0.02, 0x1d232e, K.darkGlass + F).box(0, -0.6, 0.072, 0.068, 0.13, 0.004, 0x8fd2ff, K.glow + F);
 
-  return { torso, torsoF, hips, skirt, head, short, long, bun, afro, tail, glasses, hat, backpack, cane, thigh, shin, shoe, sleeve, forearm, phone };
+  return { torso, torsoF, hips, skirt, head, short, long, bun, afro, tail, glasses, hat, helmet, tank, backpack, cane, thigh, shin, shoe, sleeve, forearm, phone };
 }
 
 type Part = keyof ReturnType<typeof kits>;
 const PAIRED: Part[] = ['thigh', 'shin', 'shoe', 'sleeve', 'forearm'];
 const HAIRS: Part[] = ['short', 'long', 'bun', 'afro', 'tail'];
 const CAPS = [0xc0392b, 0x2e5c8a, 0x2c2f36, 0x2a9d62, 0xf2b33d];
+/** Uniforme de cada ofício: camisa, calça e chapéu. */
+const UNIFORMS: Record<number, [number, number, number]> = {
+  [Role.Farmer]: [0x3f6f9f, 0x5a4630, 0xd9b35a],
+  [Role.Builder]: [0xf2822a, 0x39404c, 0xf5c518],
+  [Role.Astronaut]: [0xeef1f4, 0xdde1e6, 0xffffff],
+};
 
 export class People {
   private k: Record<Part, Batch>;
@@ -149,6 +158,8 @@ export class People {
       const thigh = [swing, -swing];
       const shin = [bend(1.6), bend(1.6 + Math.PI)];
       let phone = state === PedState.Phone;
+      const role = s[at + 8]!;
+      const uniform = UNIFORMS[role];
 
       if (state === PedState.Flee) {
         lean = 0.22;
@@ -192,6 +203,14 @@ export class People {
         elbow[0] = -1.5;
         spread[0] = spread[1] = 0.2;
         if (amp < 0.2) { thigh[0] = -0.35; thigh[1] = 0.35; shin[0] = shin[1] = 0.3; }
+      } else if (state === PedState.Work && amp < 0.25) {
+        // Curvado, trabalhando com as mãos.
+        const hit = Math.max(0, Math.sin(t * 4));
+        lean = 0.45 + hit * 0.18;
+        arm[0] = -0.9 - hit * 0.6;
+        arm[1] = -0.9 - (1 - hit) * 0.6;
+        elbow[0] = elbow[1] = -0.5;
+        y -= 0.1;
       } else if (state === PedState.Vendor) {
         arm[0] = -0.3;
         elbow[0] = -1.1;
@@ -237,30 +256,39 @@ export class People {
 
       const down = state === PedState.Down;
       this.q.setFromEuler(this.e.set(down ? -Math.PI / 2 : lean, yaw, 0));
-      this.base.compose(this.p.set(x, down ? 0.17 : y * look.scale, z), this.q, this.s.set(look.scale * look.width, look.scale, look.scale * look.width));
-      k.hips.add(this.base, look.pants);
-      if (look.skirt) k.skirt.add(this.base, look.pants);
+      this.base.compose(this.p.set(x, s[at + 2]! + (down ? 0.17 : y * look.scale), z), this.q, this.s.set(look.scale * look.width, look.scale, look.scale * look.width));
+      const shirt = uniform ? uniform[0] : look.shirt;
+      const pants = uniform ? uniform[1] : look.pants;
+      const skirted = look.skirt && !uniform;
+      const skin = role === Role.Astronaut ? 0xd4d8de : look.skin;
+      k.hips.add(this.base, pants);
+      if (skirted) k.skirt.add(this.base, pants);
       const female = findPerson(this.seed, s[at + 6]!)?.gender === 0;
-      (female ? k.torsoF : k.torso).add(this.base, look.shirt);
-      if (look.backpack) k.backpack.add(this.base, CAPS[uid % CAPS.length]!);
+      (female ? k.torsoF : k.torso).add(this.base, shirt);
+      if (look.backpack && !uniform) k.backpack.add(this.base, CAPS[uid % CAPS.length]!);
+      if (role === Role.Astronaut) k.tank.add(this.base);
 
       rig.from(this.base).move(0, 1.57, 0).ry(turn).rx(nod).scale(look.head).move(0, -1.57, 0);
       k.head.add(rig.m, look.skin);
-      if (look.style < 5) k[HAIRS[look.style]!].add(rig.m, look.hair);
-      if (look.glasses) k.glasses.add(rig.m);
-      if (look.cap) k.hat.add(rig.m, CAPS[(uid * 3) % CAPS.length]!);
+      if (role === Role.Astronaut) k.helmet.add(rig.m);
+      else {
+        if (look.style < 5) k[HAIRS[look.style]!].add(rig.m, look.hair);
+        if (look.glasses) k.glasses.add(rig.m);
+        if (uniform) k.hat.add(rig.m, uniform[2]);
+        else if (look.cap) k.hat.add(rig.m, CAPS[(uid * 3) % CAPS.length]!);
+      }
 
       for (const side of [0, 1]) {
         const sx = side ? 1 : -1;
         rig.from(this.base).move(sx * 0.098, 0.87, 0).rx(thigh[side]!);
-        k.thigh.add(rig.m, look.skirt ? look.skin : look.pants);
+        k.thigh.add(rig.m, skirted ? look.skin : pants);
         rig.move(0, -0.42, 0).rx(shin[side]!);
-        k.shin.add(rig.m, look.skirt ? look.skin : look.pants);
+        k.shin.add(rig.m, skirted ? look.skin : pants);
         k.shoe.add(rig.m, look.shoes);
         rig.from(this.base).move(sx * (female ? 0.23 : 0.27), 1.43, 0).rz(sx * spread[side]!).rx(arm[side]!);
-        k.sleeve.add(rig.m, look.shirt);
+        k.sleeve.add(rig.m, shirt);
         rig.move(0, -0.27, 0).rz(sx * flare[side]!).rx(elbow[side]!).move(0, 0.27, 0);
-        k.forearm.add(rig.m, look.skin);
+        k.forearm.add(rig.m, skin);
         if (side === 1 && phone) k.phone.add(rig.m);
         if (side === 0 && look.cane && state === PedState.Walk) k.cane.add(rig.m);
       }

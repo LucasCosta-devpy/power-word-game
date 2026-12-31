@@ -138,7 +138,8 @@ export class Rubble {
   private static readonly MAX_TEETH = 900;
   /** Montes que ficam no lugar de um prédio derrubado. */
   private heap: THREE.InstancedMesh;
-  private heaped = new Set<string>();
+  /** Prédio → posições usadas pelo monte dele. */
+  private heaped = new Map<string, number[]>();
   private cursor = 0;
   private static readonly MAX_HEAP = 6000;
 
@@ -166,6 +167,7 @@ export class Rubble {
 
   /** Entulho espalhado sobre o terreno, mais alto no meio. */
   private pile(at: { x: number; z: number; w: number; d: number; levels: number; color: number }) {
+    const used: number[] = [];
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const pos = new THREE.Vector3();
@@ -183,12 +185,30 @@ export class Rubble {
       else size.set(s * rand(0.7, 1.5), s * rand(0.25, 0.7), s * rand(0.7, 1.3));
       const slot = this.cursor % Rubble.MAX_HEAP;
       this.cursor++;
+      used.push(slot);
       this.heap.setMatrixAt(slot, m.compose(pos, q, size));
       this.heap.setColorAt(slot, tint.setHex(rod ? STEEL : pick([CONCRETE, CONCRETE, PLASTER, BRICK, at.color, at.color])));
     }
     this.heap.count = Math.min(this.cursor, Rubble.MAX_HEAP);
     this.heap.instanceMatrix.needsUpdate = true;
     this.heap.instanceColor!.needsUpdate = true;
+    return used;
+  }
+
+  /** Os pedreiros repuseram peças: somem os dentes e o monte do prédio. */
+  clear(world: Structure, key: number, ids: number[]) {
+    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const id of ids) {
+      const found = world.piece(key, id);
+      if (!found) continue;
+      const { c } = found;
+      const before = this.teeth.length;
+      this.teeth = this.teeth.filter((t) => t.key !== key || Math.abs(t.support.x - c.x) > c.hx * 2 + 0.05 || Math.abs(t.support.y - c.y) > c.hy * 2 + 0.05 || Math.abs(t.support.z - c.z) > c.hz * 2 + 0.05);
+      if (this.teeth.length !== before) this.dirty = true;
+      const building = `${key}:${c.building}`;
+      for (const slot of this.heaped.get(building) ?? []) this.heap.setMatrixAt(slot, none);
+      if (this.heaped.delete(building)) this.heap.instanceMatrix.needsUpdate = true;
+    }
   }
 
   /** Reage a peças que acabaram de quebrar. */
@@ -209,8 +229,7 @@ export class Rubble {
       if (this.heaped.has(id) || world.standing(key, building) > 0.55) continue;
       const at = world.footprint(key, building);
       if (!at) continue;
-      this.heaped.add(id);
-      this.pile(at);
+      this.heaped.set(id, this.pile(at));
     }
     let spent = 0;
     for (const { c, color } of fresh) {

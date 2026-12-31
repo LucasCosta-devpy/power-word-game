@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MAX_SHOTS, PITCH, PLAYER_FEET } from '../shared/constants';
 import { H, PlayerMode, SHOTS_AT, SHOT_STRIDE, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
-import { SPAWN } from '../shared/worldgen';
+import { SPAWN, isWater, terrainHeight } from '../shared/worldgen';
 import { Actors } from './actors';
 import { City } from './city';
 import { Effects } from './effects';
@@ -142,6 +142,11 @@ export class GameView {
   apply(events: SimEvent[]) {
     for (const e of events) {
       if (e.t === 'broken') this.rubble.burst(this.city, e.block, this.city.break(e.block, e.ids), this.playerPos);
+      else if (e.t === 'unbuilt') this.city.break(e.block, e.ids);
+      else if (e.t === 'built') {
+        this.city.restore(e.block, e.ids);
+        this.rubble.clear(this.city, e.block, e.ids);
+      }
       else if (e.t === 'propDown') this.city.propDown(e.block, e.index);
       else if (e.t === 'fx') this.effects.play(e.kind, e.x, e.y, e.z, e.s, this.playerPos.distanceTo(this.focus.set(e.x, e.y, e.z)), e.dir);
       else if (e.t === 'dent') this.actors.dent(e.car, e.lx, e.ly, e.lz, e.amount);
@@ -259,6 +264,9 @@ export class GameView {
     this.orbit.setForm(s[H.form]!);
     const size = this.hero.form.size;
     this.hero.update(this.playerPos, s[H.yaw]!, mode, this.velocity, holding, s[H.punch]!, time, dt);
+    // Nadando, só o peito e a cabeça ficam fora da água.
+    if (this.playerPos.y < 2 && isWater(this.playerPos.x, this.playerPos.z)) this.hero.root.position.y -= 1.05 * size;
+    this.city.hour = s[H.hour]!;
     if (speed > 24) {
       // O rastro nasce atrás do herói para não encobri-lo.
       const turbo = s[H.turbo] === 1;
@@ -319,7 +327,7 @@ export class GameView {
       // Só atrasa em campo aberto, para nunca atravessar uma parede.
       if (free >= this.distance - 0.5) this.eye.add(this.lag);
     }
-    this.eye.y = Math.max(0.4, this.eye.y);
+    this.eye.y = Math.max(terrainHeight(this.eye.x, this.eye.z) + 0.7, this.eye.y);
     this.camera.position.copy(this.eye);
     this.camera.lookAt(this.eye.x + this.aim.x, this.eye.y + this.aim.y, this.eye.z + this.aim.z);
     const shake = this.effects.shake;

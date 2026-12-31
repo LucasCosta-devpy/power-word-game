@@ -138,7 +138,15 @@ const apartment = { w: 1.35, h: 1.55, y: 0.12 };
 const homes = { w: 1.2, h: 1.25, y: 0.18 };
 const strip = { w: 2.3, h: 1.35, y: 0.2 };
 
+/** Pedra lisa, sem janela, para os pilares das pontes. */
+function solid(): Template {
+  const k = new Kit();
+  k.box(0, 0, 0, W, H, 0.4, WHITE, K.concrete + FIXED, wallShade);
+  return k.template();
+}
+
 export const MODULES = {
+  solid: [{ near: solid(), far: solid() }],
   brick: [
     { near: windowWall(K.brick, { ...apartment, lintel: true }), far: simpleWall(K.brick, 1.35, 1.55, 0.12) },
     { near: windowWall(K.brick, { ...apartment, lintel: true, ac: true }), far: simpleWall(K.brick, 1.35, 1.55, 0.12) },

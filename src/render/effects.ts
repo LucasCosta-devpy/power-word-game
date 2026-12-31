@@ -248,6 +248,9 @@ export class Effects {
   play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number, dir?: { x: number; y: number; z: number }) {
     const shake = (v: number) => (this.shake = Math.min(1.2, this.shake + v * Math.max(0, 1 - distance / 60)));
     switch (kind) {
+      case 'splash':
+        this.glow.emit(x, y, z, { count: Math.ceil(8 * s), color: 0xbfe6ff, size: 0.24, life: 0.5, speed: 3.5 * s, spread: 0.5, gravity: 14 });
+        break;
       case 'omen':
         // Em `s` vem o avatar.
         this.omen = { x, z, form: s, time: 0 };

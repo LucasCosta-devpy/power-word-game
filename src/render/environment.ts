@@ -137,8 +137,16 @@ function groundMaterial() {
         float blur = clamp(max(fwidth(vGround.x), fwidth(vGround.z)) / 9.0, 0.0, 1.0);
         float edge = min(min(local.x, ${PITCH.toFixed(1)} - local.x), min(local.y, ${PITCH.toFixed(1)} - local.y));
         float city = cityAt(block, macro);
+        vec3 water = vec3(0.025, 0.21, 0.36);
+        bool sea = cell.y >= 12.0;
+        bool river = cell.x == 7.0;
         vec3 color;
-        if (city > 0.5) {
+        if (sea || river) {
+          bool bridge = sea ? cell.x == 0.0 && local.x < 6.0 : mod(cell.y, 4.0) == 0.0 && local.y < 6.0;
+          color = bridge ? vec3(0.08, 0.085, 0.1) : water;
+        } else if (cell.x <= -13.0 && cell.y != 0.0 && cell.y != -1.0) {
+          color = mix(base * 0.7, vec3(0.16, 0.15, 0.13), patchHash(floor(vGround.xz / 16.0)));
+        } else if (city > 0.5) {
           vec3 asphalt = vec3(0.07, 0.075, 0.095);
           vec3 lot = mix(vec3(0.3, 0.28, 0.25), base, step(0.62, patchHash(floor(vGround.xz / 12.0))) * 0.8);
           vec3 sharp = edge < ${(ROAD / 2).toFixed(1)} ? asphalt : edge < ${(ROAD / 2 + SIDEWALK).toFixed(1)} ? vec3(0.42, 0.4, 0.37) : lot;

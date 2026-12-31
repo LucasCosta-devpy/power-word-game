@@ -240,7 +240,7 @@ export class Actors {
 
   pedPosition(i: number, s: Float32Array, out: THREE.Vector3) {
     const at = PEDS_AT + i * PED_STRIDE;
-    return out.set(s[at + 1]!, this.people.height(i, s), s[at + 3]!);
+    return out.set(s[at + 1]!, s[at + 2]! + this.people.height(i, s), s[at + 3]!);
   }
 
   update(snapshot: Float32Array, camera: THREE.Vector3, time: number, dt: number, forward: THREE.Vector3) {

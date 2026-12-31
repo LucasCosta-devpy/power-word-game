@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { PLAYER_FEET } from '../src/shared/constants';
 import { MissionId, MISSIONS } from '../src/shared/missions';
 import { H, PedState, SNAPSHOT_LENGTH, THREATS_AT, emptyInput, type InputState, type SimEvent } from '../src/shared/protocol';
-import { THREATS, ThreatKind, ThreatState } from '../src/shared/threats';
+import { THREATS, ThreatKind, ThreatState, isHostile } from '../src/shared/threats';
 import { chunkId } from '../src/sim/destruction';
 import { Simulation } from '../src/sim/simulation';
 
@@ -125,7 +125,8 @@ describe('ameaças', () => {
     run(sim, 60 * 76);
     expect(sim.story.event).not.toBeNull();
     expect(events.some((e) => e.t === 'news')).toBe(true);
-    expect(sim.threats.list).toHaveLength(0);
+    // Um assalto pode acontecer antes; o monstro anunciado, não.
+    expect(sim.threats.list.filter((t) => isHostile(t.kind))).toHaveLength(0);
     run(sim, 60 * 16);
     expect(sim.threats.list.length).toBeGreaterThan(0);
   }, 120_000);

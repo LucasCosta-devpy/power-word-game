@@ -4,12 +4,12 @@
  */
 import { MACRO, MAX_PEDS, PITCH } from '../shared/constants';
 import { clamp, lerpAngle, type Vec3 } from '../shared/math';
-import { Gesture, PedState, type Card } from '../shared/protocol';
+import { Gesture, PedState, Role, type Card } from '../shared/protocol';
 import {
   ageGroup, biography, cityPopulation, findPerson, fullName, presentAt, relatives, routine, cityOfPerson, type Person,
 } from '../shared/society';
 import { decide, seesHero, type Percept } from './brain';
-import { PropType, isCity, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
+import { PropType, cropStage, isCity, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 
 export type Danger = 'explosion' | 'destruction' | 'power' | 'monster' | 'alien' | 'villain';
@@ -55,6 +55,12 @@ export interface Ped {
   action: string;
   thought: string;
   path: string[];
+  /** Altura, para quem está num andar ou caindo. */
+  y: number;
+  role: Role;
+  /** Onde trabalha e para onde vai agora. */
+  site: { x: number; z: number; w: number; d: number } | null;
+  task: { x: number; z: number; wait: number; carrying: boolean };
 }
 
 const LINES = {
@@ -147,6 +153,7 @@ export class Pedestrians {
       bravery: rng.next(), curiosity: rng.next(), danger: null, pending: null, knockX: 0, knockZ: 0, detour: 0,
       partner: 0, talk: rng.range(0, 4), line: 0, topic: 0,
       person: 0, gesture: Gesture.None, gestureTime: 0, noticed: rng.range(0, 3), follow: 0, action: '', thought: '', path: [],
+      y: 0, role: Role.Civil, site: null, task: { x, z, wait: 0, carrying: false },
     };
     const who = person ?? this.stranger(x, z);
     ped.person = who.id;
@@ -156,8 +163,61 @@ export class Pedestrians {
     return ped;
   }
 
+  /** Lavradores do sítio: a tarefa de cada um segue o ciclo da lavoura. */
+  private farm(def: BlockDef) {
+    const cx = def.i * PITCH + PITCH / 2;
+    const cz = def.j * PITCH + PITCH / 2;
+    for (let k = 0; k < def.people; k++) {
+      const ped = this.add(def.key, cx - 12 + k * 5, cz + 2 + k * 3.6, PedState.Work);
+      if (!ped) return;
+      ped.role = Role.Farmer;
+      ped.site = { x: cx, z: cz, w: def.key, d: k };
+      ped.task.x = ped.x;
+      ped.task.z = ped.z;
+    }
+  }
+
+  /** Próximo lugar de trabalho, conforme o ofício. */
+  private nextTask(p: Ped) {
+    const { rng } = this.ctx;
+    const site = p.site!;
+    if (p.role === Role.Farmer) {
+      const stage = cropStage(site.w, this.hour());
+      const harvest = stage >= 0.65 && stage < 0.9;
+      p.task.carrying = harvest && !p.task.carrying;
+      if (p.task.carrying) {
+        // Leva a colheita ao celeiro.
+        Object.assign(p.task, { x: site.x + 7.5 + rng.range(-2, 2), z: site.z - 3.5, wait: 2 });
+        p.action = 'Levando a colheita ao celeiro';
+        return;
+      }
+      const row = rng.int(0, 8);
+      Object.assign(p.task, { x: site.x + rng.range(-14, 0), z: site.z + 0.3 + row * 1.8, wait: rng.range(3, 7) });
+      p.action = stage < 0.15 ? 'Plantando' : harvest ? 'Colhendo' : stage < 0.65 ? 'Cuidando da plantação' : 'Preparando a terra';
+      return;
+    }
+    // Pedreiro: dá a volta na obra.
+    const side = rng.int(0, 3);
+    const t = rng.range(-0.5, 0.5);
+    Object.assign(p.task, {
+      x: site.x + (side < 2 ? (side ? 0.5 : -0.5) * site.w : t * site.w),
+      z: site.z + (side < 2 ? t * site.d : (side === 2 ? 0.5 : -0.5) * site.d), wait: rng.range(2, 6),
+    });
+    p.action = rng.chance(0.5) ? 'Assentando blocos' : 'Levantando a parede';
+  }
+
+  private labour(p: Ped, dt: number, check: boolean) {
+    const gap = Math.hypot(p.task.x - p.x, p.task.z - p.z);
+    if (gap > 0.7) {
+      this.walkToward(p, Math.atan2(p.task.x - p.x, p.task.z - p.z), 1.7, dt, check);
+      return;
+    }
+    if ((p.task.wait -= dt) <= 0) this.nextTask(p);
+  }
+
   populate(def: BlockDef) {
     if (!def.people) return;
+    if (def.kind === 'fazenda') return this.farm(def);
     const { rng } = this.ctx;
     const cx = def.i * PITCH + PITCH / 2;
     const cz = def.j * PITCH + PITCH / 2;
@@ -376,6 +436,13 @@ export class Pedestrians {
   }
 
   private resume(p: Ped) {
+    // Quem estava em serviço volta para o serviço.
+    if (p.role !== Role.Civil) {
+      p.state = PedState.Work;
+      p.habit = PedState.Work;
+      p.follow = 0;
+      return;
+    }
     const moving = p.habit === PedState.Walk || p.habit === PedState.Jog;
     // Quem estava parado num lugar volta a caminhar pela calçada mais próxima.
     if (!moving) p.habit = PedState.Walk;
@@ -502,7 +569,9 @@ export class Pedestrians {
       [PedState.Walk]: leader ? `Caminhando com ${this.nameOf(leader)}` : now.text, [PedState.Chat]: 'Conversando', [PedState.Flee]: 'Fugindo',
       [PedState.Cower]: 'Se protegendo', [PedState.Watch]: 'Olhando para você', [PedState.Down]: 'Caído no chão', [PedState.Sit]: 'Descansando no banco',
       [PedState.Phone]: 'No celular', [PedState.Jog]: 'Correndo para se exercitar', [PedState.Vendor]: 'Vendendo no carrinho', [PedState.Fight]: 'Enfrentando o perigo',
+      [PedState.Work]: p.action || 'Trabalhando',
     };
+    const trade = ['', 'Lavrador', 'Pedreiro', 'Astronauta'][p.role];
     const where = (s: { i: number; j: number }) => {
       const [li, lj] = [localOf(s.i), localOf(s.j)];
       return li === 0 && lj === 0 ? 'na praça' : li === -2 && lj === 1 ? 'no parque' : li === -2 && lj === -2 ? 'na escola' : li === 2 && lj === -1 ? 'no hospital' : `no quarteirão ${li},${lj}`;
@@ -510,7 +579,7 @@ export class Pedestrians {
     return {
       uid: p.uid,
       title: fullName(who),
-      subtitle: `${who.age} anos · ${who.job} · ${ageGroup(who.age)}`,
+      subtitle: `${who.age} anos · ${trade || who.job} · ${ageGroup(who.age)}`,
       now: state[p.state],
       thought: p.thought || now.text,
       path: p.path,
@@ -626,6 +695,9 @@ export class Pedestrians {
             p.talk = rng.range(6, 14);
             if (toPlayer < 24) this.say(i, rng.pick(p.state === PedState.Vendor ? LINES.vendor : LINES.phone));
           }
+          break;
+        case PedState.Work:
+          this.labour(p, d, check);
           break;
         case PedState.Down:
           p.x += p.knockX * d;

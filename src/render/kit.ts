@@ -7,7 +7,7 @@ import { createRng } from '../shared/rng';
 
 /** Acabamentos. Somar FIXED impede que a cor da instância tinja a peça. */
 export const K = {
-  plain: 0, plaster: 1, brick: 2, glass: 3, tile: 4, concrete: 5, glow: 6, paint: 7, darkGlass: 8, metal: 9, foliage: 10, cloth: 11, skin: 12,
+  plain: 0, plaster: 1, brick: 2, glass: 3, tile: 4, concrete: 5, glow: 6, paint: 7, darkGlass: 8, metal: 9, foliage: 10, cloth: 11, skin: 12, water: 13,
 } as const;
 export const FIXED = 32;
 
@@ -297,6 +297,11 @@ export function kitMaterial({ local = false, rim = 0, side = THREE.FrontSide }: 
         else if (k == 10) { kitRough = 1.0; }
         else if (k == 11) { base *= 0.93 + 0.07 * texture2D(uDetail, duv * 3.0).r; kitRough = 0.78; }
         else if (k == 12) { kitRough = 0.6; }
+        else if (k == 13) {
+          // Ondas cruzadas correndo sobre a água.
+          float a = sin(vWP.x * 0.55 + uTime * 1.3) * sin(vWP.z * 0.47 - uTime) + 0.5 * sin((vWP.x + vWP.z) * 1.6 + uTime * 2.1);
+          base *= 0.92 + a * 0.13; kitRough = 0.09; kitMetal = 0.25; kitGlow = 0.05 + smoothstep(1.05, 1.45, a) * 0.3;
+        }
         diffuseColor.rgb = base;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kitRough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kitMetal;')

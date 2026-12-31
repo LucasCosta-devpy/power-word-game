@@ -35,11 +35,14 @@ export const emptyInput = (): InputState => ({
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
-  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova';
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova' | 'splash';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
   | { t: 'broken'; block: number; ids: number[] }
+  /** Peças ainda não erguidas (somem sem estrago) e peças que os pedreiros puseram. */
+  | { t: 'unbuilt'; block: number; ids: number[] }
+  | { t: 'built'; block: number; ids: number[] }
   | { t: 'propDown'; block: number; index: number }
   | { t: 'fx'; kind: FxKind; x: number; y: number; z: number; s: number; dir?: Vec3 }
   | { t: 'sound'; kind: SoundKind; x: number; y: number; z: number }
@@ -67,7 +70,9 @@ export interface Card {
 }
 
 export const enum PlayerMode { Ground = 0, Air = 1, Flying = 2, Slam = 3 }
-export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor, Fight }
+export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor, Fight, Work }
+/** Ofício de quem está em serviço, para o uniforme. */
+export const enum Role { Civil, Farmer, Builder, Astronaut }
 export const enum AnimalState { Idle, Walk, Flee, Fly }
 export const enum Hint { None = 0, Grab = 1, Throw = 2 }
 
@@ -87,8 +92,8 @@ export const H = {
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
 export const CAR_STRIDE = 14;
-/** [uid, x y z, rumo, estado, pessoa, gesto] */
-export const PED_STRIDE = 8;
+/** [uid, x y z, rumo, estado, pessoa, gesto, ofício] */
+export const PED_STRIDE = 9;
 /** [uid, espécie, x y z, rumo, estado] */
 export const ANIMAL_STRIDE = 7;
 /** [tipo (-1 = vazio), x y z, qx qy qz qw] */
@@ -109,7 +114,7 @@ export const THREAT_STRIDE = 8;
 export const THREATS_AT = SHOTS_AT + MAX_SHOTS * SHOT_STRIDE;
 export const SNAPSHOT_LENGTH = THREATS_AT + MAX_THREATS * THREAT_STRIDE;
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export interface SavedCar { type: number; color: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; health: number; exploded: boolean }
 

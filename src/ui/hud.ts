@@ -6,7 +6,7 @@ import type { OrbitInfo } from '../render/orbit';
 import { FORMS } from '../shared/forms';
 import { MISSIONS } from '../shared/missions';
 import { THEMES } from '../shared/themes';
-import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
+import { isCity, nearbyCities, terrainOf, themeAt } from '../shared/worldgen';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -109,11 +109,13 @@ export class Hud {
   updateWorld(x: number, z: number, yaw: number) {
     const theme = THEMES[themeAt(x, z)]!;
     const city = isCity(blockIndex(x), blockIndex(z));
-    const place = `${theme.country}|${city ? theme.city : 'Interior'}`;
+    const terrain = terrainOf(blockIndex(x), blockIndex(z));
+    const region = terrain === 'mar' ? 'Mar' : terrain === 'rio' ? 'Rio' : terrain === 'montanha' ? 'Serra' : terrain === 'lua' ? 'Base Lunar' : city ? theme.city : 'Interior';
+    const place = `${theme.country}|${region}`;
     if (place !== this.place) {
       this.place = place;
       $('place-country').textContent = theme.country;
-      $('place-city').textContent = city ? theme.city : 'Interior';
+      $('place-city').textContent = region;
       const banner = $('banner');
       banner.querySelector('b')!.textContent = city ? theme.city : theme.country;
       banner.querySelector('span')!.textContent = city ? theme.country : 'Estrada';

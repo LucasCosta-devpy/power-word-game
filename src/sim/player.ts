@@ -52,6 +52,8 @@ export class Player {
   punchAnim = 0;
   hint = Hint.None;
   turbo = false;
+  /** Nadando: anda devagar. */
+  wading = false;
   beaming = false;
   beamEnd: Vec3 = { x: 0, y: 0, z: 0 };
   form: Form = FORMS[0]!;
@@ -367,7 +369,7 @@ export class Player {
       const grounded = this.mode === PlayerMode.Ground;
       // Andando devagar a marcha não muda nada: só a corrida e a supervelocidade.
       const gear = Math.min(input.boost, 2.5);
-      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) * gear : (input.sprint ? RUN * gear : WALK) * this.form.speed;
+      const speed = (this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) * gear : (input.sprint ? RUN * gear : WALK) * this.form.speed) * (this.wading ? 0.45 : 1);
       if (this.turbo && wl > 0.1) this.energy = Math.max(0, this.energy - (input.sprint ? 14 : 11) * dt);
       const k = 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);

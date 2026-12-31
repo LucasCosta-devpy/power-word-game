@@ -12,9 +12,9 @@ export function parseSave(raw: unknown): SaveData | null {
   let s = raw as Partial<SaveData>;
   // A versão 2 não tinha relógio, fama nem lembranças dos moradores.
   if (s.version === 2) s = { ...s, version: 3, hour: 9, fame: 0, memories: [] };
-  // As cidades foram redesenhadas nas versões 4 e 5: o estrago, os carros e os
+  // As cidades foram redesenhadas nas versões 4 a 6: o estrago, os carros e os
   // moradores antigos não existem mais. Ficam a hora, a fama e o avatar.
-  if ((s.version === 3 || s.version === 4) && s.player) {
+  if (s.version !== undefined && s.version >= 3 && s.version < SAVE_VERSION && s.player) {
     s = { ...s, version: SAVE_VERSION, broken: [], props: [], cars: [], taken: [], craters: [], rubble: [], memories: [], player: { ...s.player, x: SPAWN.x, y: SPAWN.y, z: SPAWN.z, flying: false } };
   }
   if (s.version !== SAVE_VERSION) return null;

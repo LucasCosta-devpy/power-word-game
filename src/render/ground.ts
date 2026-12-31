@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { BLOCK, PITCH, SIDEWALK } from '../shared/constants';
 import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
-import { segment, type BlockDef } from '../shared/worldgen';
+import { segment, terrainHeight, terrainMesh, terrainOf, type BlockDef } from '../shared/worldgen';
 import { FIXED, K, Kit } from './kit';
 
 const OUT = PITCH / 2;
@@ -11,8 +11,33 @@ const IN = BLOCK / 2;
 const ASPHALT = 0x494d57;
 const LINE = 0xf2c94c;
 const PAINT = 0xe6e8ec;
+const WATER = 0x2a7fa8;
 
 const hasCrossing = (ix: number, iz: number) => [0, 1, 2, 3].some((d) => segment(ix, iz, d));
+
+/** Encosta com grama, rocha e neve, conforme a altura, e pinheiros no pé. */
+function mountain(k: Kit, def: BlockDef, grass: number) {
+  const steps = 12;
+  const { position, index } = terrainMesh(def.i, def.j, steps);
+  const cx = def.i * PITCH + PITCH / 2;
+  const cz = def.j * PITCH + PITCH / 2;
+  const at = (n: number): [number, number, number] => [position[n * 3]! - cx, position[n * 3 + 1]!, position[n * 3 + 2]! - cz];
+  for (let n = 0; n < index.length; n += 6) {
+    const [a, b, c, , , d] = [index[n]!, index[n + 1]!, index[n + 2]!, index[n + 3]!, index[n + 4]!, index[n + 5]!];
+    const quad = [at(a), at(b), at(d), at(c)];
+    const height = (quad[0]![1] + quad[1]![1] + quad[2]![1] + quad[3]![1]) / 4;
+    const color = height > 50 + ((a * 7) % 9) - 4 ? 0xeef2f6 : height > 30 ? 0x8a857c : height > 17 ? 0x7d7a62 : grass;
+    k.quad(quad, color, (height > 17 ? K.concrete : K.plaster) + FIXED);
+  }
+  const rng = createRng((def.key ^ 0x5151) >>> 0);
+  for (let n = 0; n < 40; n++) {
+    const [x, z] = [rng.range(-23, 23), rng.range(-23, 23)];
+    const y = terrainHeight(cx + x, cz + z);
+    if (y > 24) continue;
+    const h = rng.range(2.4, 4.6);
+    k.add(new THREE.ConeGeometry(h * 0.32, h, 6).translate(x, y + h * 0.5, z), rng.pick([0x2f6b3f, 0x3d7a3a, 0x285c38]), K.foliage + FIXED);
+  }
+}
 
 export function groundKit(def: BlockDef): Kit {
   const k = new Kit();
@@ -48,7 +73,12 @@ export function groundKit(def: BlockDef): Kit {
 
   // As nove células do quarteirão não se sobrepõem, para o chão nunca tremer.
   const [west, east, north, south] = def.roads;
-  const roadOrGrass = (road: boolean, x0: number, x1: number, z0: number, z1: number) => flat(x0, x1, z0, z1, road ? ASPHALT : grass, road ? K.concrete : K.plaster);
+  const wet = def.kind === 'rio' || def.kind === 'mar';
+  const roadOrGrass = (road: boolean, x0: number, x1: number, z0: number, z1: number) => flat(x0, x1, z0, z1, road ? ASPHALT : wet ? WATER : grass, road ? K.concrete : wet ? K.water : K.plaster);
+  if (def.kind === 'montanha') {
+    mountain(k, def, grass);
+    return k;
+  }
   roadOrGrass(west, -OUT, -IN, -IN, IN);
   roadOrGrass(east, IN, OUT, -IN, IN);
   roadOrGrass(north, -IN, IN, -OUT, -IN);
@@ -68,15 +98,36 @@ export function groundKit(def: BlockDef): Kit {
     if (def.city) for (const end of [-1, 1]) for (let off = IN + 0.9; off < OUT - 0.4; off += 1.15) along(end * (IN - 1.4), off, 2.2, 0.55, PAINT);
   }
 
+  if (wet) {
+    flat(-IN, IN, -IN, IN, WATER, K.water);
+    // Guarda-corpo nas pontes e cais de pedra nas margens.
+    for (const [road, sx, sz] of [[west, -1, 0], [east, 1, 0], [north, 0, -1], [south, 0, 1]] as const) {
+      if (!road) continue;
+      const [x, z, w, d] = [sx * (IN - 0.2), sz * (IN - 0.2), sx ? 0.25 : BLOCK, sz ? 0.25 : BLOCK];
+      k.box(x, 0.2, z, sx ? 0.5 : BLOCK, 0.4, sz ? 0.5 : BLOCK, 0xbdb6a8, K.concrete + FIXED);
+      k.box(x, 1.1, z, w, 0.14, d, 0x8a3f30, K.metal + FIXED);
+      for (let t = -IN + 1; t < IN; t += 2.5) k.box(sx ? x : t, 0.75, sz ? z : t, 0.14, 0.7, 0.14, 0x8a3f30, K.metal + FIXED);
+    }
+    // Espumas soltas quebram a lisura do mar.
+    for (let i = 0; i < 9; i++) decal(rng.range(-14, 14), rng.range(-14, 14), rng.range(1, 3.5), 0.12, 0xbfe2ee, K.plain, 0.02);
+    return k;
+  }
+
   if (!def.city) {
     flat(-IN, IN, -IN, IN, grass);
+    if (terrainOf(def.i, def.j + 1) === 'mar') {
+      // Praia: faixa de areia antes do mar.
+      decal(0, 11, BLOCK, 14, 0xe4d29c, K.plaster, 0.02);
+      for (let i = 0; i < 6; i++) decal(rng.range(-16, 16), rng.range(7, 16), 1.6, 0.9, rng.pick([0xd85a4a, 0x3f8fb0, 0xe0a23c]), K.plain, 0.04);
+    }
     if (def.kind === 'fazenda') {
-      for (let i = 0; i < 9; i++) {
-        const z = 1 + i * 1.8;
-        decal(-7, z, 17, 1.1, 0x7a5638, K.plaster);
-        for (let x = -15; x < 1; x += 1.4) bush(x, z, 0.24, i % 3 ? 0x6fae3f : 0xd9b64a);
-      }
+      // Canteiros arados; as plantas crescem à parte, com o ciclo da lavoura.
+      for (let i = 0; i < 9; i++) decal(-7, 1 + i * 1.8, 17, 1.1, 0x7a5638, K.plaster);
       decal(-5, -3, 12, 3, 0xb89b72, K.plaster);
+      for (let t = -2; t <= 16; t += 2) k.box(17, 0.55, t, 0.14, 1.1, 0.14, 0x8a6a44, K.plain + FIXED);
+      k.box(17, 0.85, 7, 0.08, 0.1, 18, 0x8a6a44, K.plain + FIXED);
+      k.box(8, 0.85, 16, 18, 0.1, 0.08, 0x8a6a44, K.plain + FIXED);
+      for (let t = -1; t <= 17; t += 2) k.box(t, 0.55, 16, 0.14, 1.1, 0.14, 0x8a6a44, K.plain + FIXED);
     } else {
       // Manchas de tons diferentes quebram a uniformidade do campo.
       for (let i = 0; i < 6; i++) disc(rng.range(-13, 13), rng.range(-13, 13), rng.range(2, 5), grass, K.plaster, 0.008 + i * 0.001);

@@ -24,7 +24,7 @@ export interface ChunkDef {
   face: number;
 }
 
-export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola' | 'marco' | 'galpao' | 'obra';
+export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola' | 'marco' | 'galpao' | 'obra' | 'ponte';
 
 /** Trecho vertical com a mesma planta: os recuos dos arranha-céus. */
 export interface Tier { nx: number; nz: number; from: number; to: number }
@@ -47,7 +47,7 @@ export interface BuildingDef extends BuildingPlan {
 }
 
 export type BlockKind = 'centro' | 'comercial' | 'residencial' | 'praca' | 'parque' | 'hospital' | 'escola' | 'fazenda' | 'mata' | 'campo'
-  | 'monumento' | 'estadio' | 'shopping' | 'feira' | 'vila' | 'industria' | 'obra';
+  | 'monumento' | 'estadio' | 'shopping' | 'feira' | 'vila' | 'industria' | 'obra' | 'rio' | 'mar' | 'montanha' | 'lua' | 'base';
 
 export interface PropDef { type: PropType; x: number; z: number; yaw: number }
 export interface ParkedDef { type: CarType; color: number; x: number; z: number; yaw: number }
@@ -82,6 +82,7 @@ export const themeAt = (x: number, z: number) => themeOf(Math.floor(x / PITCH), 
  * distante repete esta mesma conta.
  */
 export function isCity(i: number, j: number) {
+  if (terrainOf(i, j)) return false;
   const li = localOf(i);
   const lj = localOf(j);
   const [mi, mj] = [macroOf(i), macroOf(j)];
@@ -90,10 +91,90 @@ export function isCity(i: number, j: number) {
   return li * li + lj * lj <= r * r;
 }
 
+// ---------- Relevo: rio, mar, serra e a Lua ----------
+
+/** Coluna do rio dentro de cada país. */
+export const RIVER = 7;
+/** Faixa de macrorregiões, muito longe ao sul, que é a superfície da Lua. */
+export const MOON = 32;
+export const isMoon = (j: number) => Math.abs(macroOf(j) - MOON) <= 2;
+
+export type Terrain = 'rio' | 'mar' | 'montanha' | 'lua';
+
+/** Cada país tem mar ao sul, um rio de norte a sul e uma serra a oeste. */
+export function terrainOf(i: number, j: number): Terrain | null {
+  if (isMoon(j)) return 'lua';
+  const li = localOf(i);
+  const lj = localOf(j);
+  if (lj >= 12) return 'mar';
+  if (li === RIVER) return 'rio';
+  // A rodovia atravessa a serra por um vale.
+  return li <= -13 && lj !== 0 && lj !== -1 ? 'montanha' : null;
+}
+
+const within = (v: number) => {
+  const b = v / PITCH + MACRO / 2;
+  return ((b % MACRO) + MACRO) % MACRO - MACRO / 2;
+};
+const ramp = (a: number, b: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Altura do terreno em metros; só a serra sai do plano. */
+export function terrainHeight(x: number, z: number): number {
+  const u = within(x);
+  if (u <= -16 || u >= -12.25 || isMoon(Math.floor(z / PITCH))) return 0;
+  const v = within(z);
+  const envelope = Math.sin((Math.PI * (u + 16)) / 3.75) * ramp(1, 3, Math.abs(v)) * (1 - ramp(10, 12, v)) * ramp(-16, -14, v);
+  return Math.max(0, envelope * (42 + 20 * Math.sin(x * 0.031) * Math.sin(z * 0.027) + 14 * Math.sin(x * 0.013 + z * 0.019) + 4 * Math.sin(x * 0.11) * Math.sin(z * 0.13)));
+}
+
+/** Malha do terreno de um quarteirão, igual na física e na tela. */
+export function terrainMesh(i: number, j: number, steps = 12) {
+  const position = new Float32Array((steps + 1) * (steps + 1) * 3);
+  const index = new Uint32Array(steps * steps * 6);
+  for (let b = 0; b <= steps; b++) {
+    for (let a = 0; a <= steps; a++) {
+      const x = (i + a / steps) * PITCH;
+      const z = (j + b / steps) * PITCH;
+      position.set([x, terrainHeight(x, z), z], (b * (steps + 1) + a) * 3);
+    }
+  }
+  for (let b = 0, n = 0; b < steps; b++) {
+    for (let a = 0; a < steps; a++, n += 6) {
+      const v = b * (steps + 1) + a;
+      index.set([v, v + steps + 1, v + 1, v + 1, v + steps + 1, v + steps + 2], n);
+    }
+  }
+  return { position, index };
+}
+
+/** Há água funda neste ponto? Pontes e avenidas à beira-rio não contam. */
+export function isWater(x: number, z: number): boolean {
+  const i = Math.floor(x / PITCH);
+  const j = Math.floor(z / PITCH);
+  const terrain = terrainOf(i, j);
+  if (terrain !== 'rio' && terrain !== 'mar') return false;
+  const lx = x - i * PITCH;
+  const lz = z - j * PITCH;
+  const edge = (PITCH - BLOCK) / 2;
+  return !((lx < edge && roadV(i, j)) || (lx > PITCH - edge && roadV(i + 1, j)) || (lz < edge && roadH(i, j)) || (lz > PITCH - edge && roadH(i, j + 1)));
+}
+
+/** Momento da lavoura de um sítio, de 0 a 1: um ciclo dura quatro minutos. */
+export const cropStage = (key: number, hour: number) => ((hour * 60 + (key % 7) * 37) % 240) / 240;
+
 /** Trecho de rua vertical (x = linha k) ao lado da fileira j de quarteirões. */
-export const roadV = (k: number, j: number) => localOf(k) === 0 || isCity(k, j) || isCity(k - 1, j);
+export const roadV = (k: number, j: number) => !isMoon(j) && (localOf(k) === 0 || isCity(k, j) || isCity(k - 1, j));
 /** Trecho de rua horizontal (z = linha k) ao lado da coluna i. */
-export const roadH = (i: number, k: number) => localOf(k) === 0 || isCity(i, k) || isCity(i, k - 1);
+export function roadH(i: number, k: number): boolean {
+  if (isMoon(k)) return false;
+  const line = localOf(k);
+  // Sobre o rio só há as pontes, a cada quatro quarteirões.
+  if (localOf(i) === RIVER) return line % 4 === 0 && line > -12 && line < 12;
+  return line === 0 || isCity(i, k) || isCity(i, k - 1);
+}
 /** Existe rua saindo do cruzamento (ix, iz) na direção dir? */
 export function segment(ix: number, iz: number, dir: number): boolean {
   if (dir === 0) return roadH(ix, iz);
@@ -128,9 +209,11 @@ function districtOf(seed: number, i: number, j: number): BlockKind {
   const li = localOf(i);
   const lj = localOf(j);
   const rng = blockRng(seed, i, j, 0x2c1b3c6d);
+  const terrain = terrainOf(i, j);
+  if (terrain) return terrain;
   if (!isCity(i, j)) {
     const r = rng.next();
-    return r < 0.18 ? 'fazenda' : r < 0.55 ? 'mata' : 'campo';
+    return r < 0.3 ? 'fazenda' : r < 0.6 ? 'mata' : 'campo';
   }
   if (li === PLACES.square.i && lj === PLACES.square.j) return 'praca';
   if (li === PLACES.park.i && lj === PLACES.park.j) return 'parque';
@@ -229,7 +312,16 @@ export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKi
     add(-6, -4, 6, 6, rng.int(6, 14), 'obra', 0xb9b4aa);
   } else if (kind === 'hospital') add(0, 0, 8, 5, 5, 'hospital', 0xf1f4f5);
   else if (kind === 'escola') add(0, -6, 8, 4, 2, 'escola', 0xe0a057);
-  else if (kind === 'fazenda') add(-8, -8, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+  else if (kind === 'fazenda') {
+    add(-9, -9, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+    add(7.5, -9, 4, 3, 2, 'galpao', 0xb23b2e);
+    add(15, -1, 1, 1, 4, 'galpao', 0xb9bec4);
+  } else if (kind === 'rio') {
+    // Pilares nas cabeceiras de cada ponte.
+    for (const [line, side] of [[j, -1], [j + 1, 1]] as const) {
+      if (roadH(i, line)) for (const ox of [-10.5, 10.5]) add(ox, side * 16.5, 1, 1, 4, 'ponte', 0xb8503a);
+    }
+  }
   return { kind, theme, buildings };
 }
 
@@ -384,12 +476,14 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
   else if (kind === 'obra') {
     for (let k = 0; k < 3; k++) prop(PropType.Hydrant, 8 + rng.range(-3, 3), 8 + rng.range(-5, 5));
     block.people = 4;
+  } else if (kind === 'rio' || kind === 'mar' || kind === 'montanha' || kind === 'lua') {
+    // Água, rocha e poeira lunar: nada plantado.
   } else if (kind === 'fazenda') {
     const beast = t.farm === 'cow' ? AnimalKind.Cow : t.farm === 'horse' ? AnimalKind.Horse : AnimalKind.Camel;
     for (let k = 0; k < 5; k++) animal(beast, rng.range(-2, 14), rng.range(-2, 14));
     animal(AnimalKind.Dog, -3, -3);
-    spread(5, 17, tree);
-    block.people = 2;
+    for (const z of [-15, -3]) prop(tree(), -16.5, z);
+    block.people = 3;
   } else if (kind === 'mata') {
     spread(theme === 3 ? 7 : 22, 17, tree);
     if (rng.chance(0.2)) animal(theme === 3 ? AnimalKind.Camel : AnimalKind.Horse, 0, 0);

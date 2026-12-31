@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { BLOCK, CELL, LEVEL, PITCH, blockCenter, blockIndex, blockKey, keyCoords } from '../shared/constants';
 import type { SaveData } from '../shared/protocol';
 import { THEMES } from '../shared/themes';
-import { ChunkKind, PropType, generateBlock, type BlockDef, type BuildingDef, type ChunkDef } from '../shared/worldgen';
+import { ChunkKind, PropType, cropStage, generateBlock, type BlockDef, type BuildingDef, type ChunkDef } from '../shared/worldgen';
 import { groundKit } from './ground';
-import { FIXED, K, kitMaterial, packTone, type Template } from './kit';
+import { FIXED, K, Kit, kitMaterial, packTone, type Template } from './kit';
 import { propKit } from './models';
 import { MODULES, slabModule, type Lod } from './modules';
 
@@ -41,6 +41,17 @@ interface Block {
   near: THREE.Mesh | null;
   nearRanges: Range[];
   bounds: THREE.Box3[];
+  /** Plantas verdes e maduras de um sítio. */
+  crops: [THREE.Mesh, THREE.Mesh] | null;
+}
+
+/** Plantas de um canteiro, com a base no chão para crescerem de baixo para cima. */
+function cropGeometry(color: number) {
+  const k = new Kit();
+  for (let row = 0; row < 9; row++) {
+    for (let x = -15; x < 1; x += 1.1) k.add(new THREE.ConeGeometry(0.34, 1, 5).translate(x, 0.5, 1 + row * 1.8), color, K.foliage + FIXED);
+  }
+  return k.build();
 }
 
 const packed = new WeakMap<Template, Uint8Array>();
@@ -124,7 +135,7 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod:
     const hd = (tier.nz * CELL) / 2;
     const [ox, oz] = [c.x - b.x, c.z - b.z];
     // O topo de cada recuo também é cobertura, com mureta.
-    const roof = c.level === tier.to - 1;
+    const roof = c.level === tier.to - 1 && b.style !== 'ponte';
     const summit = c.level === b.levels - 1;
     // Na França os prédios médios também têm telhado inclinado, de ardósia.
     const country = THEMES[def.theme]!.country;
@@ -147,7 +158,8 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod:
   const country = THEMES[def.theme]!.country;
   const shutters = () => MODULES.home[Math.floor(hash(b.seed * 3) * 3) * 2 + (r > 0.7 ? 1 : 0)]!;
   let lod: Lod;
-  if (b.style === 'obra' || b.style === 'galpao') lod = b.style === 'galpao' && c.level > 0 && r > 0.6 ? MODULES.strip[0]! : MODULES.plaster[0]!;
+  if (b.style === 'ponte') lod = MODULES.solid[0]!;
+  else if (b.style === 'obra' || b.style === 'galpao') lod = b.style === 'galpao' && c.level > 0 && r > 0.6 ? MODULES.strip[0]! : MODULES.plaster[0]!;
   else if (b.style === 'marco') {
     // Vidro nas faixas de vidro; o resto conforme o país.
     lod = c.kind === ChunkKind.Glass ? pick(MODULES.curtain) : country === 'Japão' ? shutters() : country === 'França' || country === 'Estados Unidos' ? pick(MODULES.pier) : MODULES.plaster[0]!;
@@ -193,6 +205,13 @@ export class City {
   /** Muda quando um quarteirão entra, sai ou é danificado. */
   version = 0;
   private remains = new Map<number, number[]>();
+  /** Relógio do jogo, para o crescimento das lavouras. */
+  hour = 9;
+  private greens: THREE.BufferGeometry | null = null;
+  private ripe: THREE.BufferGeometry | null = null;
+  /** Quarteirões que ganharam peças e precisam ser remontados. */
+  private repaired = new Set<number>();
+  private repairWait = 0;
 
   has(key: number) {
     return this.blocks.has(key);
@@ -276,7 +295,7 @@ export class City {
     for (const index of this.down.get(def.key) ?? []) hide(ground.mesh, ground.ranges[index + 1]);
     this.scene.add(ground.mesh);
     const block: Block = {
-      def, center, ground: ground.mesh, groundRanges: ground.ranges, far: null, farRanges: [], near: null, nearRanges: [],
+      def, center, ground: ground.mesh, groundRanges: ground.ranges, far: null, farRanges: [], near: null, nearRanges: [], crops: null,
       bounds: def.buildings.map((b) => {
         const box = new THREE.Box3();
         box.min.set(b.x - (b.nx * CELL) / 2 - 0.3, 0, b.z - (b.nz * CELL) / 2 - 0.3);
@@ -285,6 +304,15 @@ export class City {
       }),
     };
     this.buildings(block, 'far');
+    if (def.kind === 'fazenda') {
+      this.greens ??= cropGeometry(0x5f9f3a);
+      this.ripe ??= cropGeometry(0xd9b23f);
+      block.crops = [new THREE.Mesh(this.greens, this.material), new THREE.Mesh(this.ripe, this.material)];
+      for (const mesh of block.crops) {
+        mesh.position.copy(center);
+        this.scene.add(mesh);
+      }
+    }
     this.blocks.set(def.key, block);
     this.version++;
   }
@@ -308,6 +336,7 @@ export class City {
       this.drop(b.ground);
       this.drop(b.near);
       this.drop(b.far);
+      for (const mesh of b.crops ?? []) this.scene.remove(mesh);
       this.blocks.delete(key);
       this.version++;
     }
@@ -322,9 +351,31 @@ export class City {
         }
       }
     }
+    // Obras: remonta no máximo um quarteirão por vez.
+    if (--this.repairWait <= 0 && this.repaired.size) {
+      this.repairWait = 30;
+      const key = this.repaired.values().next().value!;
+      this.repaired.delete(key);
+      const block = this.blocks.get(key);
+      if (block) {
+        this.drop(block.far);
+        this.drop(block.near);
+        block.near = block.far = null;
+        this.buildings(block, 'far');
+        this.version++;
+      }
+    }
     let wanted: Block | null = null;
     let closest = this.detail;
     for (const b of this.blocks.values()) {
+      if (b.crops) {
+        const t = cropStage(b.def.key, this.hour);
+        const height = t < 0.15 ? 0.12 : t < 0.65 ? 0.12 + (t - 0.15) * 2 : t < 0.9 ? 1.12 : 0.05;
+        b.crops.forEach((mesh, ripe) => {
+          mesh.visible = ripe === Number(t >= 0.6 && t < 0.9);
+          mesh.scale.y = height;
+        });
+      }
       const d = this.distanceTo(b, focus);
       if (b.near && d > this.detail + 30) {
         this.drop(b.near);
@@ -396,6 +447,14 @@ export class City {
       hide(block?.far ?? null, block?.farRanges[id]);
     }
     return fresh;
+  }
+
+  /** Pedreiros repuseram peças. */
+  restore(key: number, ids: number[]) {
+    const set = this.destroyed.get(key);
+    for (const id of ids) set?.delete(id);
+    this.remains.delete(key);
+    this.repaired.add(key);
   }
 
   propDown(key: number, index: number) {
