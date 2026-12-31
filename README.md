@@ -4,6 +4,8 @@ Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre país
 
 ![A Terra vista do espaço](docs/screenshots/25-sobre-a-europa.jpg)
 ![Praça em Nova Aurora](docs/screenshots/02-praca.jpg)
+![Golem avançando pela cidade](docs/screenshots/33-golem.jpg)
+![Quadro de missões](docs/screenshots/32-quadro-de-missoes.jpg)
 
 ## Rodar
 
@@ -35,8 +37,13 @@ npm run dev        # abre em http://localhost:5173
 | E | levantar ou soltar carros, postes, árvores e escombros |
 | Segurar e soltar o clique | carregar e arremessar |
 | Q | impacto no chão (quanto mais alto, mais forte) |
-| V ou botão direito | visão de calor |
-| G | super sopro |
+| V ou botão direito | poder principal do avatar (visão de calor no Aurora) |
+| G | poder especial do avatar (super sopro no Aurora) |
+| T, depois 1 a 8 | tabela de avatares e transformação |
+| M, depois 1 a 0 | quadro de missões; X abandona a atual |
+| Roda do mouse ou + / − | zoom, da primeira pessoa até bem longe |
+| I | ficha da pessoa ou do animal na mira |
+| H | lista de comandos |
 | P / Esc | medidor de desempenho / pausa |
 
 ## O mundo
@@ -44,6 +51,27 @@ npm run dev        # abre em http://localhost:5173
 - O chão é plano, gerado em quarteirões ao redor do herói, sem fim.
 - Cinco países se repetem em mosaico, cada um com uma cidade e campo ao redor: Brasil, Japão, França, Egito e Estados Unidos. As cidades são fictícias e geradas, não mapas reais.
 - A partir de 520 m de altitude o jogo passa para um globo com contornos simplificados dos continentes. Ao descer, o herói cai na cidade do país mais próximo.
+
+## Moradores
+
+- Cada cidade tem mais de mil moradores fixos, gerados pela seed: famílias, casais, crianças, adolescentes, idosos, casa, trabalho ou escola, rotina e biografia. Quem aparece na rua já "estava vivendo" aquele horário.
+- O relógio do jogo anda 1 minuto por segundo real, com dia e noite.
+- Quem está por perto reage ao herói conforme a fama: encara, acena, fotografa, aplaude ou foge. A tecla I mostra nome, idade, família, o que a pessoa está fazendo, o que lembra do herói e o caminho percorrido na árvore de decisão.
+- A "inteligência" é uma árvore de comportamento escrita em código, não um modelo de IA.
+
+## Avatares
+
+Oito formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Brasa, Colosso, Faísca, Nevasca, Basalto, Vórtice e Umbra. Cada uma muda corpo, velocidade, força, resistência e os poderes V e G.
+
+![Tabela de avatares](docs/screenshots/31-tabela-de-avatares.jpg)
+
+## Ameaças, fama e missões
+
+- A primeira ocorrência automática vem depois de 2 min 30 s; as seguintes, a cada 200 a 320 s, só perto de uma cidade. Há aviso antes: plantão de notícias, sirene e, no caso do monstro, tremores.
+- Vilões são moradores que ganharam poderes (Piromante, Golias, Vendaval). Há também dois monstros de 22 m (Golem e Leviatã) e a invasão de uma nave-mãe com alienígenas.
+- Seis missões de herói e quatro de vilão mudam a fama. Com fama de vilão e estrago recente, a polícia vem atrás.
+
+![Nave-mãe](docs/screenshots/34-nave-mae.jpg)
 
 ## Arquitetura
 
@@ -67,13 +95,16 @@ src/ui, input, audio, save
 
 ## Estado atual
 
-Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, visão de calor, super sopro, destruição estrutural, trânsito com oito tipos de veículo, pessoas com atividades e conversas, animais, som ambiente, salvamento e três níveis gráficos.
+Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, oito avatares, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, monstros, invasão, polícia, dez missões, som ambiente, salvamento e três níveis gráficos.
 
-**Ainda não feito:** occlusion culling; ciclo de dia e noite e clima; semáforos; polícia e serviços de emergência; árvore de habilidades; combate com inimigos; missões; música; publicação na web.
+**Ainda não feito:** occlusion culling; clima; semáforos; ambulância e bombeiros; árvore de habilidades; música; publicação na web.
 
 **Limitações conhecidas:**
 
 - Salvamentos da primeira versão não são aceitos.
+- Missões e ameaças em andamento não são salvas.
+- Inimigos andam em linha reta e desviam pouco de prédios; não há busca de caminho.
+- A polícia ataca a pé, sem viaturas.
 - Depois de 320 pedaços, o escombro mais antigo desaparece.
 - A câmera desvia de prédios, mas não de escombros.
 - Pedestres não são corpos físicos: podem atravessar carros parados e entulho.

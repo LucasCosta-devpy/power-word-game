@@ -1,6 +1,6 @@
 /** Os poderes de cada avatar (teclas V e G). */
 import { FormId } from '../shared/forms';
-import { add, distance, normalize, scale, sub, type Vec3 } from '../shared/math';
+import { add, normalize, scale, sub, type Vec3 } from '../shared/math';
 import type { FxKind } from '../shared/protocol';
 import { queryBall, type SimContext } from './context';
 import type { DebrisPool } from './debris';
@@ -21,6 +21,8 @@ export interface PowerHost {
   impact(center: Vec3, radius: number, power: number, dir: Vec3): void;
   /** Fere (e opcionalmente paralisa) os inimigos numa esfera. */
   hit(center: Vec3, radius: number, damage: number, stun?: number): void;
+  /** Distância até o primeiro inimigo na linha de tiro. */
+  ray(from: Vec3, dir: Vec3, max: number): number;
   /** Posições de inimigos próximos, para poderes que perseguem. */
   targets(from: Vec3, radius: number): Vec3[];
   knockPeople(center: Vec3, radius: number, strength: number): void;
@@ -44,7 +46,7 @@ export class Powers {
   private aimPoint(from: Vec3, dir: Vec3, reach: number): Vec3 {
     const { R, world } = this.ctx;
     const hit = world.castRay(new R.Ray(from, dir), reach, true, undefined, undefined, this.host.player.collider);
-    return add(from, scale(dir, hit ? hit.timeOfImpact : reach));
+    return add(from, scale(dir, this.host.ray(from, dir, hit ? hit.timeOfImpact : reach)));
   }
 
   private spend(cost: number): boolean {
@@ -279,10 +281,5 @@ export class Powers {
       this.host.impact(at, 3, 24, dir);
       this.host.hit(at, 3.5, damage, 0.8);
     }
-  }
-
-  /** Distância auxiliar para quem precisa ordenar alvos. */
-  static nearest(from: Vec3, list: Vec3[]) {
-    return list.sort((a, b) => distance(from, a) - distance(from, b));
   }
 }

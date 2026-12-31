@@ -194,6 +194,7 @@ export class Player {
       const car = this.host.vehicles.slots[ref.i]!;
       car.held = false;
       car.prevVel = { ...linvel };
+      car.missile = length(linvel) > 14;
     } else if (ref.type === 'prop') this.host.props.fallen[ref.i]!.held = false;
     else {
       const d = this.host.debris.slots[ref.i]!;

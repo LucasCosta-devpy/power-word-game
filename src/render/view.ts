@@ -9,6 +9,7 @@ import { Effects } from './effects';
 import { Environment } from './environment';
 import { Hero } from './hero';
 import { shared } from './kit';
+import { ThreatViews } from './threats';
 import { Orbit } from './orbit';
 
 export type Quality = 'low' | 'medium' | 'high';
@@ -41,6 +42,7 @@ export class GameView {
   private beamEnd = new THREE.Vector3();
   private beamFrom = new THREE.Vector3();
   private shots!: THREE.InstancedMesh;
+  private threats!: ThreatViews;
   private shotMatrix = new THREE.Matrix4();
   private shotColor = new THREE.Color();
 
@@ -56,6 +58,7 @@ export class GameView {
     this.shots.count = 0;
     this.shots.frustumCulled = false;
     this.scene.add(this.shots);
+    this.threats = new ThreatViews(this.scene);
     // Dois feixes por olho: núcleo claro e halo vermelho.
     const tube = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
     for (const [color, opacity] of [[0xffe0c0, 1], [0xff2a12, 0.55]] as const) {
@@ -149,7 +152,7 @@ export class GameView {
   }
 
   private updateShots(s: Float32Array) {
-    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff];
+    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff, 0xfff0a0];
     let n = 0;
     for (let i = 0; i < MAX_SHOTS; i++) {
       const at = SHOTS_AT + i * SHOT_STRIDE;
@@ -213,6 +216,7 @@ export class GameView {
     this.city.update(this.playerPos, speed > 30 ? 2 : 1);
     this.updateBeams(s, time);
     this.updateShots(s);
+    this.threats.update(s, time, dt);
     this.actors.update(s, this.camera.position, time, dt);
 
     // Câmera em terceira pessoa sobre o ombro.

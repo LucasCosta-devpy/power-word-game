@@ -7,7 +7,7 @@ import { DEFAULT_SEED, DT, MAX_CARS, SPACE_ALT, blockIndex } from './shared/cons
 import { lerp, lerpAngle } from './shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, SNAPSHOT_LENGTH, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
+  PEDS_AT, PED_STRIDE, SHOTS_AT, SHOT_STRIDE, SNAPSHOT_LENGTH, THREATS_AT, THREAT_STRIDE, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
 import { findPerson, fullName } from './shared/society';
 import { isCity } from './shared/worldgen';
@@ -102,7 +102,9 @@ function blend(a: Float32Array, b: Float32Array, t: number) {
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 1, 3); blended[at + 4] = lerpAngle(a[at + 4]!, b[at + 4]!, t); }
   for (let at = ANIMALS_AT; at < FALLEN_AT; at += ANIMAL_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 2, 3); blended[at + 5] = lerpAngle(a[at + 5]!, b[at + 5]!, t); }
   for (let at = FALLEN_AT; at < DEBRIS_AT; at += FALLEN_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
-  for (let at = DEBRIS_AT; at < SNAPSHOT_LENGTH; at += DEBRIS_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
+  for (let at = SHOTS_AT; at < THREATS_AT; at += SHOT_STRIDE) if (a[at] === b[at] && b[at]! >= 0) mix(at + 1, 3);
+  for (let at = THREATS_AT; at < SNAPSHOT_LENGTH; at += THREAT_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 2, 3); blended[at + 5] = lerpAngle(a[at + 5]!, b[at + 5]!, t); }
+  for (let at = DEBRIS_AT; at < SHOTS_AT; at += DEBRIS_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
   return blended;
 }
 
@@ -226,6 +228,7 @@ function frame(now: number) {
       sfx.say(e.text, e.voice, curr[at + 1]!, curr[at + 3]!);
     } else if (e.t === 'toast') hud.toast(e.text);
     else if (e.t === 'card') hud.showCard(e.card);
+    else if (e.t === 'news') hud.news(e.text);
     else if (e.t === 'fx') sfx.play(e.kind, e.x, e.y, e.z);
     else if (e.t === 'sound') sfx.animal(e.kind, e.x, e.y, e.z);
   }
@@ -273,6 +276,7 @@ function frame(now: number) {
   hud.updateWorld(x, z, input.yaw);
   hud.updateStatus(s[H.hour]!, s[H.fame]!);
   hud.updateForm(s[H.form]!);
+  hud.updateStory(s, time, input.yaw);
   updateInspection(s, dt);
   let people = 0;
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
@@ -322,6 +326,7 @@ const toggleFullscreen = () => {
 async function boot() {
   bindSettings();
   hud.buildAvatars();
+  hud.buildMissions();
   const save = await readSave();
   const newGame = $('btn-play');
   const resumeGame = $('btn-continue');
@@ -357,11 +362,28 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyP') hud.togglePerf();
     if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
-    if (e.code === 'KeyT' && playing) $('avatars').hidden = !$('avatars').hidden;
-    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (e.code === 'KeyT' && playing) {
+      $('avatars').hidden = !$('avatars').hidden;
+      $('missions').hidden = true;
+    }
+    const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
     if (digit && playing && !view.orbit.active) {
-      send({ t: 'form', id: Number(digit[1]) - 1 });
+      const index = (Number(digit[1]) + 9) % 10;
+      if (!$('missions').hidden) {
+        send({ t: 'mission', id: index });
+        $('missions').hidden = true;
+      } else if (index < 8) {
+        send({ t: 'form', id: index });
+        $('avatars').hidden = true;
+      }
+    }
+    if (e.code === 'KeyM' && playing) {
+      $('missions').hidden = !$('missions').hidden;
       $('avatars').hidden = true;
+    }
+    if (e.code === 'KeyX' && playing && !$('missions').hidden) {
+      send({ t: 'mission', id: -1 });
+      $('missions').hidden = true;
     }
     if (e.code === 'KeyI' && playing) {
       inspecting = !inspecting;
@@ -384,6 +406,12 @@ if (import.meta.env.DEV) {
       orbit: () => view.orbit.active && { theme: view.orbit.info.theme, km: view.orbit.info.altitudeKm, canLand: view.orbit.info.canLand },
       zoom: (steps: number) => input.zoomBy(steps),
       form: (id: number) => send({ t: 'form', id }),
+      mission: (id: number) => send({ t: 'mission', id }),
+      threats: () => {
+        const out: { kind: number; x: number; y: number; z: number; hp: number }[] = [];
+        for (let at = THREATS_AT; curr && at < SNAPSHOT_LENGTH; at += THREAT_STRIDE) if (curr[at]) out.push({ kind: curr[at + 1]!, x: curr[at + 2]!, y: curr[at + 3]!, z: curr[at + 4]!, hp: curr[at + 6]! });
+        return out;
+      },
       state: () => curr && { x: curr[H.px]!, y: curr[H.py]!, z: curr[H.pz]!, mode: curr[H.mode]!, holding: curr[H.holding]!, debris: curr[H.debris]!, simMs: curr[H.simMs]!, fps, yaw: input.yaw },
     },
   });

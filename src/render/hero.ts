@@ -46,6 +46,11 @@ export class Hero {
     if (form && form !== this.form) this.build(form);
   }
 
+  /** Para outros personagens com o mesmo esqueleto (vilões, alienígenas...). */
+  setStyle(form: Form) {
+    this.build(form);
+  }
+
   /** Monta o corpo do avatar: mesmas juntas, cores e adereços diferentes. */
   private build(form: Form) {
     this.form = form;
@@ -82,7 +87,7 @@ export class Hero {
     trunk.loft('y', ringY([[0.8, 0.15, 0.11], [0.9, 0.18, 0.13], [0.93, 0.172, 0.122]]), dark, K.cloth + F, 14, 2.6);
     trunk.add(new THREE.CylinderGeometry(0.075, 0.085, 0.14, 10).translate(0, 1.67, 0), skin, K.skin + F);
     trunk.loft('y', ringY([[1.7, 0.06, 0.06, 0.02], [1.76, 0.125, 0.125, 0.01], [1.85, 0.155, 0.155], [1.96, 0.14, 0.145], [2.02, 0.07, 0.08]]), skin, K.skin + F, 16);
-    if (extra !== 'flame' && extra !== 'rock') trunk.loft('y', ringY([[1.88, 0.163, 0.163, -0.015], [1.97, 0.155, 0.165, -0.01], [2.07, 0.09, 0.11, 0.01], [2.1, 0.02, 0.03, 0.03]]), hair, K.plain + F, 16);
+    if (extra !== 'flame' && extra !== 'rock' && extra !== 'alien') trunk.loft('y', ringY([[1.88, 0.163, 0.163, -0.015], [1.97, 0.155, 0.165, -0.01], [2.07, 0.09, 0.11, 0.01], [2.1, 0.02, 0.03, 0.03]]), hair, K.plain + F, 16);
     const eyes = extra === 'emblem' || extra === 'giant' ? 0xfff6e0 : accent;
     if (extra === 'emblem') trunk.box(0, 1.875, 0.148, 0.24, 0.06, 0.03, accent, K.paint + F);
     for (const s of [-1, 1]) trunk.box(s * 0.055, 1.875, 0.166, 0.05, 0.022, 0.008, eyes, K.glow + F);
@@ -126,6 +131,16 @@ export class Hero {
       rings.add(new THREE.TorusGeometry(0.52, 0.018, 5, 36, Math.PI * 1.5).rotateX(Math.PI / 2 + 0.25).translate(0, 1.25, 0), accent, K.glow + F);
       rings.add(new THREE.TorusGeometry(0.42, 0.014, 5, 32, Math.PI * 1.3).rotateX(Math.PI / 2 - 0.3).rotateY(2.5).translate(0, 0.75, 0), 0xffffff, K.glow + F);
       this.rings = part(this.body, rings);
+    } else if (extra === 'alien') {
+      trunk.add(new THREE.SphereGeometry(0.22, 14, 10).scale(1, 1.15, 0.95).translate(0, 1.99, -0.02), skin, K.skin + F);
+      for (const s of [-1, 1]) trunk.add(new THREE.SphereGeometry(0.075, 10, 8).scale(0.85, 1.35, 0.5).rotateZ(s * 0.5).translate(s * 0.085, 1.94, 0.18), 0x0b0f14, K.darkGlass + F);
+      trunk.box(0, 1.38, 0.178, 0.12, 0.12, 0.02, accent, K.glow + F);
+    } else if (extra === 'police') {
+      trunk.add(new THREE.CylinderGeometry(0.175, 0.18, 0.09, 14).translate(0, 2.08, 0), dark, K.cloth + F);
+      trunk.box(0, 2.04, 0.17, 0.22, 0.025, 0.11, dark, K.plain + F);
+      trunk.box(-0.1, 1.45, 0.176, 0.08, 0.09, 0.02, 0xffd23c, K.metal + F);
+    } else if (extra === 'none') {
+      trunk.box(0, 1.4, 0.176, 0.3, 0.08, 0.02, 0xffd23c, K.glow + F);
     } else {
       trunk.loft('y', ringY([[1.6, 0.2, 0.17, -0.06], [1.85, 0.19, 0.19, -0.05], [2.05, 0.15, 0.17, -0.02], [2.17, 0.03, 0.05, -0.02]]), dark, K.cloth + F, 14);
       trunk.add(new THREE.OctahedronGeometry(0.08).scale(1, 1, 0.4).translate(0, 1.42, 0.178), accent, K.glow + F);

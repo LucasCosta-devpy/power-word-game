@@ -1,0 +1,143 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { PLAYER_FEET } from '../src/shared/constants';
+import { MissionId, MISSIONS } from '../src/shared/missions';
+import { H, SNAPSHOT_LENGTH, THREATS_AT, emptyInput, type InputState, type SimEvent } from '../src/shared/protocol';
+import { THREATS, ThreatKind, ThreatState } from '../src/shared/threats';
+import { chunkId } from '../src/sim/destruction';
+import { Simulation } from '../src/sim/simulation';
+
+beforeAll(async () => { await RAPIER.init(); });
+
+const events: SimEvent[] = [];
+const run = (sim: Simulation, steps: number, input?: Partial<InputState>) => {
+  for (let i = 0; i < steps; i++) {
+    if (input) sim.setInput({ ...emptyInput(), ...input });
+    sim.step();
+    events.push(...sim.takeEvents());
+  }
+};
+const create = async () => {
+  events.length = 0;
+  const sim = await Simulation.create(RAPIER, 1337);
+  sim.player.teleport({ x: 0, y: PLAYER_FEET + 0.05, z: 30 });
+  run(sim, 30);
+  return sim;
+};
+const kill = (sim: Simulation, test: (kind: ThreatKind) => boolean) => {
+  for (const t of sim.threats.list) if (test(t.kind)) sim.threats.damage(t, 1e6);
+};
+
+describe('missões', () => {
+  it('todas começam com um objetivo', async () => {
+    const sim = await create();
+    for (const m of MISSIONS) {
+      sim.story.start(m.id);
+      run(sim, 2);
+      expect(sim.story.mission?.id, m.name).toBe(m.id);
+      if (m.id !== MissionId.Caos) expect(sim.story.mission!.marker, m.name).not.toBeNull();
+      const out = new Float32Array(SNAPSHOT_LENGTH);
+      sim.writeSnapshot(out);
+      expect(out[H.mission]).toBe(m.id);
+      expect(out.every((v) => Number.isFinite(v))).toBe(true);
+    }
+    sim.story.abandon();
+    expect(sim.threats.list.filter((t) => t.kind !== ThreatKind.Police)).toHaveLength(0);
+  }, 60_000);
+
+  it('resgatar as três pessoas dá fama de herói', async () => {
+    const sim = await create();
+    sim.story.start(MissionId.Resgate);
+    for (const t of sim.threats.list) {
+      sim.player.mode = 2;
+      sim.player.teleport({ x: t.x, y: t.y + 1.2, z: t.z });
+      run(sim, 3);
+    }
+    expect(sim.story.mission).toBeNull();
+    expect(sim.fame).toBeGreaterThanOrEqual(12);
+  });
+
+  it('o fogo só apaga com vento ou gelo', async () => {
+    const sim = await create();
+    sim.story.start(MissionId.Incendio);
+    const fire = sim.threats.list[0]!;
+    sim.threats.hit({ x: fire.x, y: fire.y + 1, z: fire.z }, 2, 500);
+    expect(fire.hp).toBe(THREATS[ThreatKind.Fire].hp);
+    for (const t of sim.threats.list) sim.threats.hit({ x: t.x, y: t.y + 1, z: t.z }, 2, 500, 1);
+    run(sim, 100);
+    expect(sim.story.mission).toBeNull();
+  });
+
+  it('derrotar monstro, vilão e nave conclui as missões', async () => {
+    for (const [id, kind] of [[MissionId.Monstro, null], [MissionId.Vilao, null], [MissionId.Invasao, ThreatKind.Ship]] as const) {
+      const sim = await create();
+      sim.story.start(id);
+      // Espera a chegada: enquanto emergem, não podem ser feridos.
+      run(sim, 480);
+      expect(sim.threats.list.some((t) => t.state !== ThreatState.Emerging)).toBe(true);
+      kill(sim, (k) => kind === null || k === kind);
+      run(sim, 2);
+      expect(sim.story.mission).toBeNull();
+      expect(sim.fame).toBeGreaterThan(0);
+    }
+  }, 60_000);
+
+  it('demolição e caos no trânsito levam para o lado vilão', async () => {
+    const sim = await create();
+    sim.story.start(MissionId.Demolicao);
+    const { block, b } = sim.story.mission!.building!;
+    for (let i = b.first; i < b.first + b.count; i++) sim.destruction.damage(chunkId(block, i), 1e4, { x: 0, y: 0, z: 0 });
+    run(sim, 30);
+    expect(sim.story.mission).toBeNull();
+    expect(sim.fame).toBeLessThan(0);
+    expect(sim.story.wanted).toBeGreaterThan(0);
+  });
+});
+
+describe('ameaças', () => {
+  it('um monstro fere o herói e destrói a cidade', async () => {
+    const sim = await create();
+    sim.player.teleport({ x: 0, y: PLAYER_FEET, z: -20 });
+    const golem = sim.threats.spawn(ThreatKind.Golem, 0, 0, -34)!;
+    let broken = 0;
+    run(sim, 600);
+    for (const e of events) if (e.t === 'broken') broken += e.ids.length;
+    expect(broken).toBeGreaterThan(5);
+    expect(sim.player.health).toBeLessThan(100);
+    expect(golem.hp).toBeGreaterThan(0);
+  });
+
+  it('o soco e a visão de calor ferem o vilão', async () => {
+    const sim = await create();
+    const villain = sim.threats.spawn(ThreatKind.Piro, 0, 0, 27)!;
+    villain.stun = 99;
+    const before = villain.hp;
+    const aim = { aimOrigin: { x: 0, y: 1.5, z: 36 }, aimDir: { x: 0, y: 0, z: -1 } };
+    run(sim, 1, { attackPressed: true, ...aim });
+    const punched = villain.hp;
+    expect(punched).toBeLessThan(before);
+    run(sim, 60, { beamHeld: true, ...aim });
+    expect(villain.hp).toBeLessThan(punched);
+  });
+
+  it('o evento automático avisa antes de acontecer', async () => {
+    const sim = await create();
+    run(sim, 60 * 151);
+    expect(sim.story.event).not.toBeNull();
+    expect(events.some((e) => e.t === 'news')).toBe(true);
+    expect(sim.threats.list).toHaveLength(0);
+    run(sim, 60 * 16);
+    expect(sim.threats.list.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('só o vilão é perseguido pela polícia', async () => {
+    const sim = await create();
+    sim.story.offend(30);
+    run(sim, 30);
+    expect(sim.threats.list.some((t) => t.kind === ThreatKind.Police)).toBe(false);
+    sim.addFame(-50);
+    run(sim, 300);
+    expect(sim.threats.list.some((t) => t.kind === ThreatKind.Police)).toBe(true);
+    expect(THREATS_AT).toBeLessThan(SNAPSHOT_LENGTH);
+  });
+});

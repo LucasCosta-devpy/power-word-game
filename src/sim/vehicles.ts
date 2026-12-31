@@ -40,6 +40,8 @@ export interface Car {
   /** Vaga de estacionamento de origem, se houver. */
   spot: number | null;
   disturbed: boolean;
+  /** Arremessado pelo herói: fere quem atingir. */
+  missile?: boolean;
 }
 
 export function rotateByQuat(v: Vec3, q: Quat): Vec3 {

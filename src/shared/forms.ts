@@ -1,7 +1,7 @@
 /** Os avatares do Núcleo Prisma: aparência, atributos e poderes de cada um. */
 export const enum FormId { Aurora, Brasa, Colosso, Faisca, Nevasca, Basalto, Vortice, Umbra }
 
-export type Extra = 'emblem' | 'flame' | 'giant' | 'bolts' | 'ice' | 'rock' | 'wind' | 'shadow';
+export type Extra = 'emblem' | 'flame' | 'giant' | 'bolts' | 'ice' | 'rock' | 'wind' | 'shadow' | 'alien' | 'police' | 'none';
 
 export interface Form {
   id: FormId;

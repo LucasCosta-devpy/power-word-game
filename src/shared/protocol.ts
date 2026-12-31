@@ -1,4 +1,4 @@
-import { DEBRIS_MAX, MAX_ANIMALS, MAX_CARS, MAX_FALLEN, MAX_PEDS, MAX_SHOTS } from './constants';
+import { DEBRIS_MAX, MAX_ANIMALS, MAX_CARS, MAX_FALLEN, MAX_PEDS, MAX_SHOTS, MAX_THREATS } from './constants';
 import type { Vec3 } from './math';
 
 /** Entrada do jogador. Campos *Pressed/*Released são bordas, consumidas em um passo. */
@@ -32,7 +32,7 @@ export const emptyInput = (): InputState => ({
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
-  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark';
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
@@ -43,7 +43,8 @@ export type SimEvent =
   | { t: 'say'; ped: number; text: string; voice: number }
   | { t: 'dent'; car: number; lx: number; ly: number; lz: number; amount: number }
   | { t: 'toast'; text: string }
-  | { t: 'card'; card: Card | null };
+  | { t: 'card'; card: Card | null }
+  | { t: 'news'; text: string };
 
 /** Gesto de quem percebeu o herói. */
 export const enum Gesture { None, Look, Wave, Point, Photo, Cheer, Fear }
@@ -74,7 +75,11 @@ export const H = {
   /** Supervelocidade ligada; visão de calor ativa e onde o raio termina. */
   turbo: 17, beam: 18, bx: 19, by: 20, bz: 21,
   /** Relógio do jogo (0 a 24) e fama (-100 vilão, 100 herói). */
-  hour: 22, fame: 23, form: 24, size: 25,
+  hour: 22, fame: 23, form: 24,
+  /** Missão atual (-1 = nenhuma), andamento, tempo restante e alvo da seta. */
+  mission: 25, mdone: 26, mtotal: 27, mtime: 28, mx: 29, my: 30, mz: 31, marker: 32,
+  /** Estrelas de procurado, 0 a 3. */
+  wanted: 33, size: 34,
 } as const;
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
@@ -96,7 +101,10 @@ export const DEBRIS_AT = FALLEN_AT + MAX_FALLEN * FALLEN_STRIDE;
 /** [tipo (-1 = vazio), x y z, raio] */
 export const SHOT_STRIDE = 5;
 export const SHOTS_AT = DEBRIS_AT + DEBRIS_MAX * DEBRIS_STRIDE;
-export const SNAPSHOT_LENGTH = SHOTS_AT + MAX_SHOTS * SHOT_STRIDE;
+/** [uid (0 = vazio), tipo, x y z, rumo, vida (0 a 1), estado] */
+export const THREAT_STRIDE = 8;
+export const THREATS_AT = SHOTS_AT + MAX_SHOTS * SHOT_STRIDE;
+export const SNAPSHOT_LENGTH = THREATS_AT + MAX_THREATS * THREAT_STRIDE;
 
 export const SAVE_VERSION = 3;
 
@@ -132,6 +140,8 @@ export type ToWorker =
   /** Desce do espaço sobre outro ponto do mundo. */
   | { t: 'travel'; to: Vec3 }
   | { t: 'form'; id: number }
+  /** Começa a missão; -1 abandona. */
+  | { t: 'mission'; id: number }
   | { t: 'buffer'; buffer: ArrayBuffer }
   | { t: 'inspect'; target: 'ped' | 'animal'; slot: number }
   /** Atalho só de desenvolvimento, usado para gerar as capturas de tela. */

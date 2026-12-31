@@ -212,7 +212,38 @@ export class Sfx {
     source.start(now, Math.random() * 2, b.duration);
   }
 
+  /** Sirene (tom que sobe e desce) e rugido (grave que desaba). */
+  private alarm(kind: 'siren' | 'roar', gain: number, pan: number) {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = kind === 'siren' ? 'triangle' : 'sawtooth';
+    const out = ctx.createGain();
+    const side = ctx.createStereoPanner();
+    side.pan.value = pan;
+    const length = kind === 'siren' ? 3 : 2.6;
+    out.gain.setValueAtTime(0, t);
+    out.gain.linearRampToValueAtTime(Math.min(1, gain) * (kind === 'siren' ? 0.12 : 0.6), t + 0.15);
+    out.gain.exponentialRampToValueAtTime(0.001, t + length);
+    if (kind === 'siren') for (let i = 0; i < 6; i++) osc.frequency.linearRampToValueAtTime(i % 2 ? 560 : 860, t + i * 0.5);
+    else {
+      osc.frequency.setValueAtTime(130, t);
+      osc.frequency.exponentialRampToValueAtTime(34, t + length);
+    }
+    osc.connect(out).connect(side).connect(this.master);
+    osc.start(t);
+    osc.stop(t + length);
+  }
+
   play(kind: FxKind, x: number, y: number, z: number) {
+    if (kind === 'siren' || kind === 'roar') {
+      // Alarmes da cidade se ouvem de longe.
+      if (this.ctx && this.throttle(kind, 2)) {
+        const at = this.place(x, y, z, 120);
+        this.alarm(kind, Math.max(0.35, at.gain), at.pan);
+      }
+      return;
+    }
     const bursts = SOUNDS[kind];
     // Evita dezenas de sons iguais no mesmo instante.
     if (!this.ctx || !bursts || !this.throttle(kind, 0.07)) return;

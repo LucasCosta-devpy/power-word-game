@@ -3,13 +3,14 @@
  * Não depende de DOM nem de Three.js: roda no worker e nos testes.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { DEBRIS_MAX, DT, LIFE_RADIUS, MAX_SHOTS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
+import { DEBRIS_MAX, DT, LIFE_RADIUS, MAX_SHOTS, MAX_THREATS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
 import { add, distance, normalize, scale, sub, type Vec3 } from '../shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, EDGE_KEYS, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, SHOTS_AT, SHOT_STRIDE, emptyInput, type InputState, type SaveData, type SimEvent,
+  PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, SHOTS_AT, SHOT_STRIDE, THREATS_AT, THREAT_STRIDE, emptyInput, type InputState, type SaveData, type SimEvent,
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
+import { THREATS, ThreatState, isHostile } from '../shared/threats';
 import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
@@ -20,6 +21,8 @@ import { Player } from './player';
 import { Powers } from './powers';
 import { ShotKind, Shots, type Shot } from './shots';
 import { Props } from './props';
+import { Story } from './story';
+import { Threats } from './threats';
 import { Vehicles, type TrafficWorld } from './vehicles';
 
 const MAX_CRATERS = 60;
@@ -36,6 +39,10 @@ export class Simulation {
   readonly player: Player;
   readonly powers: Powers;
   readonly shots: Shots;
+  readonly threats: Threats;
+  readonly story: Story;
+  /** Último passo em que o herói atacou algo. */
+  private attackedAt = -999;
   /** Quarteirões com física ativa. */
   readonly blocks = new Map<number, BlockDef>();
   private populated = new Set<number>();
@@ -62,7 +69,10 @@ export class Simulation {
     this.props = new Props(this.ctx);
     this.vehicles = new Vehicles(this.ctx);
     this.pedestrians = new Pedestrians(this.ctx, seed, () => this.hour, () => this.fame);
-    this.pedestrians.onHurtByPlayer = () => this.addFame(-2);
+    this.pedestrians.onHurtByPlayer = () => {
+      this.addFame(-2);
+      this.story.offend(3);
+    };
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
     this.player = new Player(this.ctx, {
@@ -85,11 +95,32 @@ export class Simulation {
       breath: (from, dir) => this.breath(from, dir),
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       impact: (c, r, p, d) => this.impact(c, r, p, d),
-      hit: () => {},
-      targets: () => [],
+      hit: (c, r, damage, stun) => this.threats.hit(c, r, damage, stun),
+      ray: (from, dir, max) => this.threats.raycast(from, dir, max),
+      targets: (from, radius) => this.threats.list
+        .filter((t) => isHostile(t.kind) && t.state !== ThreatState.Dying && distance(t, from) < radius)
+        .map((t) => ({ x: t.x, y: t.y + Math.min(3, THREATS[t.kind].height / 2), z: t.z }))
+        .sort((a, b) => distance(a, from) - distance(b, from)),
       knockPeople: (c, r, strength) => this.pedestrians.slots.forEach((ped, i) => {
         if (ped && Math.hypot(ped.x - c.x, ped.z - c.z) < r) this.pedestrians.knock(i, (ped.x - c.x) * strength * 0.4, (ped.z - c.z) * strength * 0.4, true);
       }),
+    });
+    this.threats = new Threats(this.ctx, {
+      player: this.player,
+      shots: this.shots,
+      shockwave: (c, r, p) => this.shockwave(c, r, p),
+      impact: (c, r, p, d) => this.impact(c, r, p, d, false),
+      alarm: (at, r, kind) => {
+        this.pedestrians.notify(at, r, kind);
+        this.animals.scare(at, r * 0.6);
+      },
+      defeated: (t) => this.story.defeated(t),
+    });
+    this.story = new Story(this.ctx, {
+      seed, player: this.player, threats: this.threats, destruction: this.destruction, vehicles: this.vehicles, blocks: this.blocks,
+      fame: () => this.fame,
+      addFame: (d) => this.addFame(d),
+      remember: (person, text) => this.pedestrians.remember(person, text),
     });
     this.traffic = {
       playerPos: this.player.pos,
@@ -100,6 +131,8 @@ export class Simulation {
     this.destruction.onCollapse = (at, size) => {
       this.ctx.events.push({ t: 'fx', kind: 'collapse', x: at.x, y: at.y, z: at.z, s: Math.min(3, size / 30) });
       this.pedestrians.notify(at, 55, 'destruction');
+      // Prédio derrubado logo depois de um golpe do herói: a cidade cobra.
+      if (this.stepCount - this.attackedAt < 240) this.blame(6);
       this.animals.scare(at, 45);
     };
   }
@@ -194,20 +227,38 @@ export class Simulation {
     }
   }
 
+  /** Estrago causado pelo herói: pesa menos se ele estiver lutando contra alguém. */
+  private blame(amount: number) {
+    const fighting = this.threats.list.some((t) => isHostile(t.kind) && distance(t, this.player.pos) < 60);
+    const weight = fighting ? 0.2 : 1;
+    this.addFame(-amount * weight);
+    this.story.offend(amount * weight * 1.5);
+  }
+
   addFame(delta: number) {
     this.fame = Math.max(-100, Math.min(100, this.fame + delta));
   }
 
-  private shotStruck(_shot: Shot): boolean {
-    return false;
+  private shotStruck(shot: Shot): boolean {
+    if (shot.byPlayer) return this.threats.struckBy(shot);
+    const p = this.player.pos;
+    return Math.hypot(shot.x - p.x, shot.z - p.z) < shot.radius + 0.6 && Math.abs(shot.y - p.y) < shot.radius + 1.2;
   }
 
   private shotImpact(shot: Shot, at: Vec3) {
-    if (shot.byPlayer && shot.kind !== ShotKind.Plasma) this.powers.landed(shot.kind, at, shot.damage, { x: shot.vx, y: shot.vy, z: shot.vz });
-    else {
-      this.ctx.events.push({ t: 'fx', kind: 'spark', x: at.x, y: at.y, z: at.z, s: 1 });
-      if (distance(at, this.player.pos) < 2) this.player.hurt(shot.damage);
+    const velocity = { x: shot.vx, y: shot.vy, z: shot.vz };
+    if (shot.byPlayer) {
+      this.attackedAt = this.stepCount;
+      this.powers.landed(shot.kind, at, shot.damage, velocity);
+      return;
     }
+    const dir = normalize(velocity);
+    const fx = shot.kind === ShotKind.Fire ? 'fire' : shot.kind === ShotKind.Rock ? 'rock' : 'spark';
+    this.ctx.events.push({ t: 'fx', kind: fx, x: at.x, y: at.y, z: at.z, s: shot.kind === ShotKind.Fire ? 1.5 : 1 });
+    if (shot.kind === ShotKind.Fire) this.impact(at, 1.6, 8, dir, false);
+    else if (shot.kind === ShotKind.Plasma) this.impact(at, 1, 5, dir, false);
+    else if (shot.kind === ShotKind.Rock) this.impact(at, 2.6, 18, dir, false);
+    if (distance(at, this.player.pos) < shot.radius + 1.4) this.player.hurt(shot.damage);
   }
 
   /** Ficha do ser vivo que o jogador está observando. */
@@ -248,6 +299,7 @@ export class Simulation {
       });
       this.animals.scare(ahead, 6);
     }
+    if (byPlayer) this.threats.hit(ahead, radius, speed * 1.6, 0.4, true);
     for (const e of queryBall(this.ctx, ahead, radius)) {
       if (e.type === 'chunk') {
         if (this.destruction.damage(e.i, speed * 0.34, scale(vel, 0.3))) broken++;
@@ -268,7 +320,10 @@ export class Simulation {
   private beam(from: Vec3, dir: Vec3): Vec3 {
     const { R, world, registry } = this.ctx;
     const hit = world.castRay(new R.Ray(from, dir), 150, true, undefined, undefined, this.player.collider);
-    const end = add(from, scale(dir, hit ? hit.timeOfImpact : 150));
+    const world_ = hit ? hit.timeOfImpact : 150;
+    const foe = this.threats.raycast(from, dir, world_);
+    const end = add(from, scale(dir, foe));
+    if (foe < world_) return end;
     const e = hit && registry.get(hit.collider.handle);
     if (!e || this.stepCount % 5 !== 0) return end;
     this.ctx.events.push({ t: 'fx', kind: 'spark', x: end.x, y: end.y, z: end.z, s: 1 });
@@ -338,11 +393,16 @@ export class Simulation {
   }
 
   /** Golpe concentrado em uma direção. */
-  private impact(center: Vec3, radius: number, power: number, dir: Vec3) {
+  private impact(center: Vec3, radius: number, power: number, dir: Vec3, byPlayer = true) {
+    if (byPlayer) {
+      this.attackedAt = this.stepCount;
+      this.threats.hit(center, radius, power * 4);
+    }
     let hits = 0;
+    let walls = 0;
     for (const e of queryBall(this.ctx, center, radius)) {
       if (e.type === 'chunk') {
-        this.destruction.damage(e.i, power, scale(dir, power * 1.1));
+        if (this.destruction.damage(e.i, power, scale(dir, power * 1.1))) walls++;
         hits++;
       } else if (e.type === 'car') {
         const car = this.vehicles.slots[e.i];
@@ -368,15 +428,21 @@ export class Simulation {
       }
     }
     this.pedestrians.slots.forEach((p, i) => {
-      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && center.y < 3.5) this.pedestrians.knock(i, dir.x * power, dir.z * power, true);
+      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && center.y < 3.5) this.pedestrians.knock(i, dir.x * power, dir.z * power, byPlayer);
     });
     this.animals.scare(center, radius + 4);
     this.ctx.events.push({ t: 'fx', kind: 'punch', x: center.x, y: center.y, z: center.z, s: hits ? radius : radius * 0.4 });
     if (hits) this.pedestrians.notify(center, 24 + radius * 4, 'destruction');
+    if (byPlayer && walls) this.blame(walls * 0.15);
   }
 
   /** Onda radial: empurra, derruba e quebra o que estiver por perto. */
   shockwave(center: Vec3, radius: number, power: number, ignoreCar = -1, byPlayer = false) {
+    if (byPlayer) {
+      this.attackedAt = this.stepCount;
+      this.threats.hit(center, radius, power * 5, power > 14 ? 0.8 : 0);
+    }
+    let walls = 0;
     const falloff = (at: Vec3) => Math.max(0, 1 - distance(center, at) / (radius * 1.25));
     const outward = (at: Vec3, strength: number): Vec3 => {
       const d = normalize({ x: at.x - center.x, y: 0, z: at.z - center.z });
@@ -385,7 +451,7 @@ export class Simulation {
     for (const e of queryBall(this.ctx, center, radius)) {
       if (e.type === 'chunk') {
         const c = this.destruction.chunk(e.i);
-        if (c) this.destruction.damage(e.i, power * (0.45 + falloff(c)), outward(c, power * 0.6));
+        if (c && this.destruction.damage(e.i, power * (0.45 + falloff(c)), outward(c, power * 0.6))) walls++;
       } else if (e.type === 'car') {
         const car = this.vehicles.slots[e.i];
         if (!car || car.held || e.i === ignoreCar) continue;
@@ -419,6 +485,7 @@ export class Simulation {
       }
     });
     this.pedestrians.notify(center, radius * 4 + 10, 'destruction');
+    if (byPlayer && walls) this.blame(walls * 0.1);
     this.animals.scare(center, radius * 3 + 8);
     this.ctx.events.push({ t: 'fx', kind: 'shockwave', x: center.x, y: center.y, z: center.z, s: radius });
     // Só marca o chão quando a onda nasce junto dele.
@@ -450,13 +517,23 @@ export class Simulation {
       hazards.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: radius });
       if (destroys && speed > 17) this.sweep(p, v, radius);
     };
-    for (const car of this.vehicles.slots) if (car && !car.route && !car.held && !car.body.isSleeping()) check(car.body, car.half.z, true);
+    for (const car of this.vehicles.slots) {
+      if (!car || car.route || car.held || car.body.isSleeping()) continue;
+      check(car.body, car.half.z, true);
+      if (!car.missile) continue;
+      const v = car.body.linvel();
+      const speed = Math.hypot(v.x, v.y, v.z);
+      if (speed < 8) car.missile = false;
+      else this.threats.hit(car.body.translation(), car.half.z, speed * 7, 1, true);
+    }
     for (const s of this.debris.slots) {
       if (s.color < 0 || s.held || !s.body.isEnabled() || s.body.isSleeping()) continue;
       // Só o que foi arremessado destrói; senão um golpe vira reação em cadeia.
       check(s.body, Math.max(s.hx, s.hz, s.hy) + 0.2, s.projectile);
       const v = s.body.linvel();
-      if (s.projectile && Math.hypot(v.x, v.y, v.z) < 8) s.projectile = false;
+      const speed = Math.hypot(v.x, v.y, v.z);
+      if (s.projectile && speed < 8) s.projectile = false;
+      else if (s.projectile) this.threats.hit(s.body.translation(), Math.max(s.hx, s.hz) + 0.3, speed * 3, 0.5, true);
     }
     return hazards;
   }
@@ -477,6 +554,8 @@ export class Simulation {
     this.destruction.update();
     this.shots.update(DT);
     this.powers.update(DT);
+    this.threats.update(DT, this.stepCount);
+    this.story.update(DT);
     if (this.stepCount % 30 === 0) {
       this.debris.updateAdaptive(this.player.pos);
       this.props.updateAdaptive(this.player.pos);
@@ -515,6 +594,27 @@ export class Simulation {
     out[H.hour] = this.hour;
     out[H.fame] = this.fame;
     out[H.form] = p.form.id;
+    const m = this.story.mission;
+    out[H.mission] = m ? m.id : -1;
+    out[H.mdone] = m?.done ?? 0;
+    out[H.mtotal] = m?.total ?? 0;
+    out[H.mtime] = m?.time ?? 0;
+    out[H.marker] = m?.marker ? 1 : 0;
+    out[H.mx] = m?.marker?.x ?? 0;
+    out[H.my] = m?.marker?.y ?? 0;
+    out[H.mz] = m?.marker?.z ?? 0;
+    out[H.wanted] = this.story.wanted;
+    for (let i = 0; i < MAX_THREATS; i++) {
+      const t = this.threats.slots[i];
+      const at = THREATS_AT + i * THREAT_STRIDE;
+      out[at] = t ? t.uid : 0;
+      if (!t) continue;
+      out[at + 1] = t.kind;
+      out[at + 2] = t.x; out[at + 3] = t.y; out[at + 4] = t.z;
+      out[at + 5] = t.yaw;
+      out[at + 6] = t.hp / THREATS[t.kind].hp;
+      out[at + 7] = t.state;
+    }
     for (let i = 0; i < MAX_SHOTS; i++) {
       const s = this.shots.slots[i];
       const at = SHOTS_AT + i * SHOT_STRIDE;

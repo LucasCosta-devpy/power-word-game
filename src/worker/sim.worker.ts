@@ -68,6 +68,10 @@ scope.onmessage = async (e) => {
       case 'form':
         sim?.player.transform(msg.id);
         break;
+      case 'mission':
+        if (msg.id < 0) sim?.story.abandon();
+        else sim?.story.start(msg.id);
+        break;
       case 'travel':
         sim?.travel(msg.to);
         break;

@@ -126,3 +126,23 @@ dt { text-align: right; }
 .avatar s { text-decoration: none; opacity: 0.2; }
 .avatar b { color: var(--teal); }
 .avatar .fly { opacity: 0.7; margin-top: 2px; }
+#wanted:empty { display: none; }
+#wanted { color: #ffd23c; }
+#news { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); width: min(620px, 80vw); display: flex; gap: 10px; align-items: center; background: rgba(120, 18, 24, 0.92); border-radius: 8px; padding: 7px 14px; font-size: 13px; font-weight: 600; }
+#news b { font-size: 10px; letter-spacing: 0.2em; background: #fff; color: #7a1218; border-radius: 4px; padding: 2px 6px; text-shadow: none; }
+#boss { position: absolute; left: 50%; top: 112px; transform: translateX(-50%); width: min(440px, 60vw); text-align: center; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; background: var(--panel); border-radius: 10px; padding: 5px 10px 8px; }
+#boss > div { height: 10px; margin-top: 3px; background: rgba(255, 255, 255, 0.14); border-radius: 5px; overflow: hidden; }
+#boss-fill { height: 100%; background: linear-gradient(90deg, #ff3b55, #ff9a3a); }
+#tracker { position: absolute; right: 20px; top: 156px; max-width: 280px; background: var(--panel); border-radius: 10px; padding: 8px 14px; text-align: right; border-right: 4px solid var(--orange); font-size: 12px; }
+#tracker b { display: block; font-size: 14px; font-style: italic; color: var(--orange); }
+#tracker i { display: inline-block; font-style: normal; color: var(--orange); }
+#tracker em { font-style: normal; font-weight: 800; margin-left: 8px; }
+#missions { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -52%); width: min(760px, 94vw); background: rgba(11, 18, 32, 0.93); border-radius: 14px; padding: 14px 18px; text-shadow: none; }
+#missions h3 { font-size: 20px; font-style: italic; }
+#missions h3 small { font-size: 11px; font-style: normal; font-weight: 400; float: right; margin-top: 6px; }
+#missions .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 8px; }
+#missions h4 { font-size: 11px; letter-spacing: 0.25em; text-transform: uppercase; margin-bottom: 6px; color: #7ee0a0; }
+#missions-villain h4 { color: #ff8a7a; }
+.mission { background: rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; font-size: 11px; line-height: 1.4; }
+.mission strong { font-size: 13px; margin-left: 6px; }
+.mission small { opacity: 0.7; }

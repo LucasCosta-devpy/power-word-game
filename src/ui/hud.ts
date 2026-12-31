@@ -1,8 +1,10 @@
 /** HUD em DOM: barras, poderes, dicas, balões de fala e medidor de desempenho. */
-import { blockIndex } from '../shared/constants';
-import { H, Hint, PlayerMode, type Card } from '../shared/protocol';
+import { MAX_THREATS, blockIndex } from '../shared/constants';
+import { H, Hint, PlayerMode, THREATS_AT, THREAT_STRIDE, type Card } from '../shared/protocol';
+import { THREATS, type ThreatKind } from '../shared/threats';
 import type { OrbitInfo } from '../render/orbit';
 import { FORMS } from '../shared/forms';
+import { MISSIONS } from '../shared/missions';
 import { THEMES } from '../shared/themes';
 import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
 
@@ -25,6 +27,8 @@ export class Hud {
   private toastTimer = 0;
   private lastHealth = 100;
   private form = -1;
+  private headlines: string[] = [];
+  private newsUntil = 0;
   private place = '';
   private bannerTimer = 0;
 
@@ -134,6 +138,75 @@ export class Hud {
     el.hidden = !show;
     if (show) el.textContent = `${Math.round(speed * 3.6)} km/h · ${Math.round(altitude)} m${speed > 90 ? ' · SUPERSÔNICO' : ''}`;
     $('power-speed').classList.toggle('on', turbo);
+  }
+
+  /** Quadro de missões: heróis de um lado, vilões do outro. */
+  buildMissions() {
+    for (const side of ['herói', 'vilão'] as const) {
+      const column = $(side === 'herói' ? 'missions-hero' : 'missions-villain');
+      MISSIONS.forEach((m, i) => {
+        if (m.side !== side) return;
+        const el = document.createElement('div');
+        el.className = 'mission';
+        el.innerHTML = `<kbd>${(i + 1) % 10}</kbd><strong>${m.name}</strong><p>${m.brief}</p><small>Fama ${m.reward > 0 ? '+' : ''}${m.reward}${m.time ? ` · ${m.time} s` : ''}</small>`;
+        column.append(el);
+      });
+    }
+  }
+
+  news(text: string) {
+    this.headlines.push(text);
+    if (this.headlines.length > 3) this.headlines.shift();
+  }
+
+  /** Missão em andamento, chefe na área, procurado e notícias. */
+  updateStory(s: Float32Array, time: number, yaw: number) {
+    const x = s[H.px]!;
+    const z = s[H.pz]!;
+    if (time >= this.newsUntil) {
+      const next = this.headlines.shift();
+      const el = $('news');
+      el.hidden = !next;
+      if (next) {
+        $('news-text').textContent = next;
+        this.newsUntil = time + 6.5;
+      }
+    }
+    const wanted = s[H.wanted]!;
+    $('wanted').textContent = wanted ? `Procurado ${'★'.repeat(wanted)}${'☆'.repeat(3 - wanted)}` : '';
+
+    const id = s[H.mission]!;
+    const tracker = $('tracker');
+    tracker.hidden = id < 0;
+    if (id >= 0) {
+      const m = MISSIONS[id]!;
+      const [done, total, left] = [s[H.mdone]!, s[H.mtotal]!, s[H.mtime]!];
+      const progress = total === 100 ? `${done}%` : total > 1 ? `${done}/${total}` : '';
+      $('tracker-name').textContent = m.name;
+      $('tracker-goal').textContent = `${m.objective}${progress ? ` · ${progress}` : ''}`;
+      $('tracker-time').textContent = m.time ? `${Math.floor(left / 60)}:${String(Math.ceil(left) % 60).padStart(2, '0')}` : '';
+      const marker = s[H.marker] === 1;
+      const distance = marker ? Math.hypot(s[H.mx]! - x, s[H.mz]! - z) : 0;
+      $('tracker-arrow').style.transform = `rotate(${yaw - Math.atan2(s[H.mx]! - x, s[H.mz]! - z)}rad)`;
+      $('tracker-distance').textContent = marker ? `${Math.round(distance)} m · ${Math.max(0, Math.round(s[H.my]! - s[H.py]!))} m acima` : '';
+      $('tracker-arrow').hidden = !marker;
+    }
+
+    // A ameaça grande mais próxima ganha a barra de chefe.
+    let boss: { name: string; hp: number; distance: number } | null = null;
+    for (let i = 0; i < MAX_THREATS; i++) {
+      const at = THREATS_AT + i * THREAT_STRIDE;
+      if (!s[at]) continue;
+      const def = THREATS[s[at + 1]! as ThreatKind];
+      if (!def.boss || s[at + 6]! <= 0) continue;
+      const distance = Math.hypot(s[at + 2]! - x, s[at + 4]! - z);
+      if (distance < 400 && (!boss || distance < boss.distance)) boss = { name: def.name, hp: s[at + 6]!, distance };
+    }
+    $('boss').hidden = !boss;
+    if (boss) {
+      $('boss-name').textContent = `${boss.name} · ${Math.round(boss.distance)} m`;
+      $('boss-fill').style.width = `${boss.hp * 100}%`;
+    }
   }
 
   /** A tabela de avatares, montada uma vez. */

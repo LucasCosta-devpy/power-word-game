@@ -1,0 +1,417 @@
+/**
+ * O que acontece na cidade: eventos que surgem com aviso e motivo (vilões,
+ * monstros, invasões), a resposta a um jogador vilão e as missões.
+ */
+import { LEVEL, MACRO, PITCH, blockCenter, blockIndex } from '../shared/constants';
+import { distance, type Vec3 } from '../shared/math';
+import { MissionId, MISSIONS } from '../shared/missions';
+import { cityPopulation, fullName, type Person } from '../shared/society';
+import { THEMES } from '../shared/themes';
+import { THREATS, ThreatKind, ThreatState } from '../shared/threats';
+import { ChunkKind, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
+import type { SimContext } from './context';
+import type { Destruction } from './destruction';
+import { chunkId } from './destruction';
+import type { Player } from './player';
+import type { Threat, Threats } from './threats';
+import type { Vehicles } from './vehicles';
+
+export interface StoryHost {
+  seed: number;
+  player: Player;
+  threats: Threats;
+  destruction: Destruction;
+  vehicles: Vehicles;
+  blocks: Map<number, BlockDef>;
+  fame(): number;
+  addFame(delta: number): void;
+  remember(person: number, text: string): void;
+}
+
+type EventKind = 'vilao' | 'monstro' | 'invasao';
+interface WorldEvent { kind: EventKind; warning: number; site: Vec3; threat: number; age: number; villain: Person | null; tag: number }
+
+export interface MissionState {
+  id: MissionId;
+  tag: number;
+  time: number;
+  done: number;
+  total: number;
+  /** Onde a seta deve apontar. */
+  marker: Vec3 | null;
+  /** Dados próprios de cada missão. */
+  stage: number;
+  building: { block: number; b: BuildingDef } | null;
+  wrecks: Set<number>;
+}
+
+const FIRST_EVENT = 150;
+const VILLAIN_KINDS = [ThreatKind.Piro, ThreatKind.Golias, ThreatKind.Vendaval];
+const ORIGINS = [
+  'sobreviveu a uma explosão no laboratório e nunca mais foi a mesma pessoa',
+  'perdeu o emprego, roubou um experimento e jurou vingança',
+  'tocou num fragmento caído do céu',
+];
+
+export class Story {
+  event: WorldEvent | null = null;
+  mission: MissionState | null = null;
+  /** Calor do que o herói anda aprontando: chama a polícia. */
+  heat = 0;
+  private nextEvent = FIRST_EVENT;
+  private nextTag = 10;
+  private policeWait = 0;
+
+  constructor(private ctx: SimContext, private host: StoryHost) {}
+
+  private news(text: string) {
+    this.ctx.events.push({ t: 'news', text });
+  }
+
+  private sound(kind: 'siren' | 'roar', at: Vec3) {
+    this.ctx.events.push({ t: 'fx', kind, x: at.x, y: at.y, z: at.z, s: 1 });
+  }
+
+  /** 0 a 3 estrelas. */
+  get wanted() {
+    return this.heat > 40 ? 3 : this.heat > 22 ? 2 : this.heat > 9 ? 1 : 0;
+  }
+
+  /** Chamado quando o herói faz algo que assusta a cidade. */
+  offend(amount: number) {
+    this.heat = Math.min(60, this.heat + amount);
+  }
+
+  private cityCenter() {
+    const p = this.host.player.pos;
+    const macro = (v: number) => Math.floor((blockIndex(v) + MACRO / 2) / MACRO);
+    const [mx, mz] = [macro(p.x), macro(p.z)];
+    return { mx, mz, x: blockCenter(mx * MACRO), z: blockCenter(mz * MACRO) };
+  }
+
+  /** Um ponto de rua a certa distância do herói. */
+  private away(min: number, max: number): Vec3 {
+    const { rng } = this.ctx;
+    const p = this.host.player.pos;
+    const a = rng.range(0, Math.PI * 2);
+    const r = rng.range(min, max);
+    return { x: Math.round((p.x + Math.sin(a) * r) / PITCH) * PITCH, y: 0, z: p.z + Math.cos(a) * r };
+  }
+
+  /** Um morador adulto que vira vilão, com a sua história. */
+  private villain(): Person {
+    const { mx, mz } = this.cityCenter();
+    const city = cityPopulation(this.host.seed, mx, mz);
+    for (;;) {
+      const p = this.ctx.rng.pick(city.people);
+      if (p.age >= 22 && p.age < 65) return p;
+    }
+  }
+
+  private spawnVillain(tag: number): { threat: Threat | null; person: Person; kind: ThreatKind } {
+    const person = this.villain();
+    const kind = VILLAIN_KINDS[person.index % VILLAIN_KINDS.length]!;
+    const at = this.away(35, 60);
+    const threat = this.host.threats.spawn(kind, at.x, 0, at.z, tag, 2);
+    if (threat) threat.goal = { x: at.x, y: 0, z: at.z };
+    this.host.remember(person.id, 'Depois do que aconteceu comigo, a cidade vai me ouvir.');
+    this.news(`${fullName(person)}, ${person.age}, ${ORIGINS[person.index % ORIGINS.length]}. Agora atende por ${THREATS[kind].name}.`);
+    this.sound('siren', at);
+    return { threat, person, kind };
+  }
+
+  private spawnMonster(tag: number, at: Vec3): Threat | null {
+    const kind = this.ctx.rng.chance(0.5) ? ThreatKind.Golem : ThreatKind.Serpe;
+    const threat = this.host.threats.spawn(kind, at.x, 0, at.z, tag, 6);
+    const c = this.cityCenter();
+    if (threat) threat.goal = { x: c.x, y: 0, z: c.z };
+    this.sound('roar', at);
+    this.news(`${THREATS[kind].name.toUpperCase()} emerge do subsolo e avança em direção ao centro!`);
+    return threat;
+  }
+
+  private spawnShip(tag: number): Threat | null {
+    const c = this.cityCenter();
+    const threat = this.host.threats.spawn(ThreatKind.Ship, c.x, 34, c.z, tag, 7);
+    if (threat) threat.goal = { x: c.x, y: 34, z: c.z };
+    this.sound('siren', { x: c.x, y: 20, z: c.z });
+    this.news('A nave desce sobre a praça. Os invasores estão desembarcando!');
+    return threat;
+  }
+
+  private building(min: number, max: number, test: (b: BuildingDef) => boolean = () => true): { block: number; b: BuildingDef } | null {
+    const p = this.host.player.pos;
+    const list: { block: number; b: BuildingDef }[] = [];
+    for (const def of this.host.blocks.values()) {
+      for (const b of def.buildings) {
+        const d = Math.hypot(b.x - p.x, b.z - p.z);
+        const alive = this.host.destruction.isAlive(chunkId(def.key, b.first));
+        if (d > min && d < max && alive && test(b)) list.push({ block: def.key, b });
+      }
+    }
+    return list.length ? this.ctx.rng.pick(list) : null;
+  }
+
+  private standing(at: { block: number; b: BuildingDef }) {
+    const def = this.host.blocks.get(at.block);
+    if (!def) return 1;
+    let total = 0;
+    let alive = 0;
+    for (let i = at.b.first; i < at.b.first + at.b.count; i++) {
+      if (def.chunks[i]!.kind === ChunkKind.Slab) continue;
+      total++;
+      if (this.host.destruction.isAlive(chunkId(at.block, i))) alive++;
+    }
+    return alive / total;
+  }
+
+  abandon() {
+    if (!this.mission) return;
+    this.host.threats.clear(this.mission.tag);
+    this.mission = null;
+    this.ctx.events.push({ t: 'toast', text: 'Missão abandonada.' });
+  }
+
+  start(id: number) {
+    const info = MISSIONS[id];
+    if (!info) return;
+    this.abandon();
+    if (this.event) {
+      this.host.threats.clear(this.event.tag);
+      this.event = null;
+    }
+    const tag = this.nextTag++;
+    const m: MissionState = { id: info.id, tag, time: info.time, done: 0, total: 1, marker: null, stage: 0, building: null, wrecks: new Set() };
+    const threats = this.host.threats;
+    const player = this.host.player.pos;
+    switch (info.id) {
+      case MissionId.Resgate: {
+        const used = new Set<BuildingDef>();
+        for (let k = 0; k < 3; k++) {
+          const at = this.building(18, 110, (b) => b.levels >= 2 && !used.has(b));
+          if (!at) break;
+          used.add(at.b);
+          threats.spawn(ThreatKind.Victim, at.b.x, at.b.levels * LEVEL, at.b.z, tag);
+        }
+        m.total = used.size;
+        break;
+      }
+      case MissionId.Incendio: {
+        const at = this.building(15, 90, (b) => b.levels >= 2);
+        if (at) {
+          const [w, d] = [at.b.nx * 1.5 + 0.6, at.b.nz * 1.5 + 0.6];
+          const spots: [number, number, number][] = [[w, 0.2, 0], [-w, 0.2, 0], [0, 0.2, d], [0, 0.2, -d], [w, 3.4, 2], [-2, 3.4, d]];
+          for (const [x, y, z] of spots) threats.spawn(ThreatKind.Fire, at.b.x + x, y, at.b.z + z, tag);
+          m.total = spots.length;
+        }
+        break;
+      }
+      case MissionId.Assalto:
+      case MissionId.CarroForte: {
+        const at = this.away(30, 45);
+        const van = threats.spawn(ThreatKind.Van, at.x, 0, Math.round(at.z / PITCH) * PITCH, tag);
+        if (van) van.dir = this.ctx.rng.int(0, 1) * 2;
+        break;
+      }
+      case MissionId.Vilao:
+        this.spawnVillain(tag);
+        break;
+      case MissionId.Monstro:
+        this.spawnMonster(tag, this.away(80, 110));
+        break;
+      case MissionId.Invasao:
+        this.spawnShip(tag);
+        break;
+      case MissionId.Demolicao:
+        m.building = this.building(20, 100, (b) => b.levels >= 3);
+        break;
+      case MissionId.Caos:
+        m.total = 5;
+        for (const c of this.host.vehicles.list) if (c.exploded) m.wrecks.add(c.uid);
+        break;
+      case MissionId.Guardia: {
+        const at = this.away(50, 70);
+        const g = threats.spawn(ThreatKind.Guardian, at.x, 40, at.z, tag);
+        if (g) g.goal = { ...player };
+        this.news('A Guardiã Solar foi vista voando em sua direção.');
+        break;
+      }
+    }
+    this.mission = m;
+    this.ctx.events.push({ t: 'toast', text: `Missão: ${info.name}` });
+  }
+
+  private finish(success: boolean) {
+    const m = this.mission!;
+    const info = MISSIONS[m.id]!;
+    this.host.threats.clear(m.tag);
+    this.mission = null;
+    this.nextEvent = Math.max(this.nextEvent, 90);
+    if (!success) {
+      this.ctx.events.push({ t: 'toast', text: `Missão fracassada: ${info.name}` });
+      return;
+    }
+    this.host.addFame(info.reward);
+    if (info.side === 'vilão') this.offend(12);
+    this.news(info.side === 'herói' ? `Missão cumprida: a cidade comemora (${info.name}).` : `Crime consumado: ${info.name}. A cidade está com medo.`);
+  }
+
+  /** Uma ameaça foi derrotada. */
+  defeated(t: Threat) {
+    const def = THREATS[t.kind];
+    if (t.kind !== ThreatKind.Van && t.kind !== ThreatKind.Fire) this.host.addFame(def.fame);
+    if (t.kind === ThreatKind.Police) this.offend(6);
+    if (def.boss && t.kind !== ThreatKind.Van) this.news(`${def.name} foi derrotad${t.kind === ThreatKind.Ship || t.kind === ThreatKind.Guardian ? 'a' : 'o'}!`);
+    if (this.event?.threat === t.uid) {
+      if (this.event.villain) this.host.remember(this.event.villain.id, 'Você me deteve. Talvez tenha sido melhor assim.');
+      this.host.threats.clear(this.event.tag);
+      this.event = null;
+    }
+  }
+
+  private updateMission(dt: number) {
+    const m = this.mission!;
+    const info = MISSIONS[m.id]!;
+    const player = this.host.player.pos;
+    const mine = this.host.threats.list.filter((t) => t.tag === m.tag && t.state !== ThreatState.Dying);
+    const closest = () => {
+      let best: Threat | null = null;
+      for (const t of mine) if (t.kind !== ThreatKind.Alien && (!best || distance(t, player) < distance(best, player))) best = t;
+      return best ? { x: best.x, y: best.y + 2, z: best.z } : null;
+    };
+    m.marker = closest();
+    if (info.time > 0 && (m.time -= dt) <= 0) return this.finish(false);
+
+    switch (m.id) {
+      case MissionId.Resgate:
+        for (const t of mine) {
+          if (distance({ x: t.x, y: t.y + 1, z: t.z }, player) > 3.2) continue;
+          this.ctx.events.push({ t: 'fx', kind: 'portal', x: t.x, y: t.y + 1, z: t.z, s: 1 });
+          this.ctx.events.push({ t: 'toast', text: 'Pessoa salva!' });
+          this.host.threats.slots[this.host.threats.slots.indexOf(t)] = null;
+          m.done++;
+        }
+        if (m.done >= m.total) this.finish(true);
+        break;
+      case MissionId.Incendio:
+        m.done = m.total - mine.length;
+        if (!mine.length) this.finish(true);
+        break;
+      case MissionId.Assalto:
+        if (!mine.length) this.finish(true);
+        else if (distance(mine[0]!, player) > 420) this.finish(false);
+        break;
+      case MissionId.Vilao:
+      case MissionId.Monstro:
+      case MissionId.Guardia:
+        if (!mine.length) this.finish(true);
+        break;
+      case MissionId.Invasao:
+        if (!mine.some((t) => t.kind === ThreatKind.Ship)) this.finish(true);
+        break;
+      case MissionId.Demolicao: {
+        if (!m.building) return this.finish(false);
+        const { b } = m.building;
+        m.marker = { x: b.x, y: b.levels * LEVEL + 3, z: b.z };
+        m.total = 100;
+        m.done = Math.min(100, Math.round(((1 - this.standing(m.building)) / 0.7) * 100));
+        if (m.done >= 100) this.finish(true);
+        break;
+      }
+      case MissionId.CarroForte: {
+        m.total = 2;
+        if (m.stage === 0) {
+          // Guarda onde o carro-forte está para saber onde o dinheiro cai.
+          if (mine.length) this.loot = { x: mine[0]!.x, y: 1, z: mine[0]!.z };
+          else m.stage = 1;
+        } else if (m.stage === 1) {
+          m.marker = this.loot;
+          if (distance(player, this.loot) < 4) {
+            m.stage = 2;
+            m.done = 1;
+            this.loot = { ...this.away(120, 160), y: 1 };
+            this.ctx.events.push({ t: 'toast', text: 'Dinheiro pego! Leve ao esconderijo.' });
+            this.offend(20);
+          }
+        } else {
+          m.marker = this.loot;
+          if (Math.hypot(player.x - this.loot.x, player.z - this.loot.z) < 6 && player.y < 8) this.finish(true);
+        }
+        break;
+      }
+      case MissionId.Caos:
+        for (const c of this.host.vehicles.list) if (c.exploded && !m.wrecks.has(c.uid)) { m.wrecks.add(c.uid); m.done++; this.offend(5); }
+        if (m.done >= m.total) this.finish(true);
+        break;
+    }
+  }
+
+  private loot: Vec3 = { x: 0, y: 1, z: 0 };
+
+  /** Polícia atrás do herói quando ele passa dos limites. */
+  private updatePolice(dt: number) {
+    this.heat = Math.max(0, this.heat - dt * 0.35);
+    this.policeWait -= dt;
+    const threats = this.host.threats;
+    const police = threats.list.filter((t) => t.kind === ThreatKind.Police);
+    const player = this.host.player.pos;
+    for (const t of police) {
+      if (this.wanted === 0 || distance(t, player) > 180) threats.slots[threats.slots.indexOf(t)] = null;
+      else t.goal = { x: player.x, y: 0, z: player.z };
+    }
+    if (this.host.fame() > -10 || this.wanted === 0 || this.policeWait > 0 || police.length >= this.wanted * 3) return;
+    this.policeWait = 4;
+    const at = this.away(30, 50);
+    threats.spawn(ThreatKind.Police, at.x, 0, at.z, 1);
+    this.sound('siren', at);
+  }
+
+  private updateEvent(dt: number) {
+    const e = this.event;
+    const player = this.host.player.pos;
+    if (!e) {
+      if (this.mission || (this.nextEvent -= dt) > 0) return;
+      const { rng } = this.ctx;
+      this.nextEvent = rng.range(200, 320);
+      const c = this.cityCenter();
+      // Só acontece onde há cidade para ser ameaçada.
+      if (Math.hypot(player.x - c.x, player.z - c.z) > 320) return;
+      const roll = rng.next();
+      const kind: EventKind = roll < 0.5 ? 'vilao' : roll < 0.8 ? 'monstro' : 'invasao';
+      const site = this.away(90, 130);
+      this.event = { kind, warning: 14, site, threat: 0, age: 0, villain: null, tag: this.nextTag++ };
+      const city = THEMES[themeAt(c.x, c.z)]!.city;
+      this.news(kind === 'vilao' ? `Plantão: explosão estranha num laboratório de ${city}.`
+        : kind === 'monstro' ? `Plantão: tremores fortes sob ${city}. Sismógrafos disparam.`
+          : `Plantão: observatório detecta um objeto entrando na atmosfera sobre ${city}.`);
+      this.sound('siren', player);
+      return;
+    }
+    e.age += dt;
+    if (e.warning > 0) {
+      const before = e.warning;
+      e.warning -= dt;
+      // Tremores cada vez mais fortes antes de o monstro sair.
+      if (e.kind === 'monstro' && Math.floor(before / 3) !== Math.floor(e.warning / 3)) this.ctx.events.push({ t: 'fx', kind: 'collapse', x: e.site.x, y: 0.5, z: e.site.z, s: 1 });
+      if (e.warning > 0) return;
+      if (e.kind === 'vilao') {
+        const v = this.spawnVillain(e.tag);
+        e.threat = v.threat?.uid ?? 0;
+        e.villain = v.person;
+      } else e.threat = (e.kind === 'monstro' ? this.spawnMonster(e.tag, e.site) : this.spawnShip(e.tag))?.uid ?? 0;
+      return;
+    }
+    const t = this.host.threats.find(e.threat);
+    if (!t || e.age > 280 || distance(t, player) > 600) {
+      if (t) this.news(`${THREATS[t.kind].name} recuou, deixando um rastro de destruição.`);
+      this.host.threats.clear(e.tag);
+      this.event = null;
+    }
+  }
+
+  update(dt: number) {
+    if (this.mission) this.updateMission(dt);
+    this.updateEvent(dt);
+    this.updatePolice(dt);
+  }
+}

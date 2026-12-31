@@ -12,7 +12,13 @@ import { decide, seesHero, type Percept } from './brain';
 import { PropType, isCity, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 
-export type Danger = 'explosion' | 'destruction' | 'power';
+export type Danger = 'explosion' | 'destruction' | 'power' | 'monster' | 'alien' | 'villain';
+
+const THREAT_LINES: Partial<Record<Danger, string[]>> = {
+  monster: ['UM MONSTRO!', 'Olha o tamanho daquilo!', 'Corre que vem vindo!'],
+  alien: ['Alienígenas!', 'Vieram do céu!', 'Eu avisei que eles existiam!'],
+  villain: ['É o vilão do jornal!', 'Ele vai destruir tudo!', 'Alguém detém esse maluco!'],
+};
 
 export interface Ped {
   uid: number;
@@ -253,7 +259,7 @@ export class Pedestrians {
         else state = PedState.Flee;
       }
       if (p.state === state) { p.timer = Math.max(p.timer, 4); continue; }
-      const pool = state === PedState.Flee ? LINES.flee : state === PedState.Cower ? LINES.cower : LINES.watch;
+      const pool = state === PedState.Flee ? THREAT_LINES[kind] ?? LINES.flee : state === PedState.Cower ? LINES.cower : LINES.watch;
       p.pending = { state, delay: rng.range(0.1, 0.8), line: rng.chance(0.45) ? rng.pick(pool) : null };
     }
   }
