@@ -3,6 +3,10 @@
 Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre países, suba até o espaço, veja a Terra e mergulhe de volta em outro continente.
 
 ![A Terra vista do espaço](docs/screenshots/25-sobre-a-europa.jpg)
+![Base na Lua](docs/screenshots/46-base-lunar.jpg)
+![Rio e ponte](docs/screenshots/43-rio-e-ponte.jpg)
+![Exército nas ruas](docs/screenshots/45-exercito.jpg)
+![Mapa do mundo](docs/screenshots/44-mapa-do-mundo.jpg)
 ![Arranha-céus em Nova Aurora](docs/screenshots/37-arranha-ceus.jpg)
 ![Voando em direção a outra cidade](docs/screenshots/38-horizonte.jpg)
 ![Parede arrebentada com um soco](docs/screenshots/08-destruicao.jpg)
@@ -36,6 +40,8 @@ npm run dev        # abre em http://localhost:5173
 | Shift | correr / turbo no voo |
 | Espaço | pular; duas vezes para voar; segurar para subir até o espaço |
 | F | ligar ou desligar o voo |
+| J | ligar ou desligar o som |
+| Tab | mapa do mundo com os acontecimentos |
 | C | descer no voo ou mergulhar do espaço |
 | R | supervelocidade, no chão e no ar |
 | Z | velocidade do voo e da corrida: ×1, ×2, ×3 ou ×5 (também no menu de pausa) |
@@ -47,7 +53,7 @@ npm run dev        # abre em http://localhost:5173
 | V ou botão direito | poder principal do avatar (visão de calor no Aurora) |
 | G | poder especial do avatar (super sopro no Aurora) |
 | B | poder supremo: arrasa um bairro inteiro (gasta 80 de energia, recarrega em 25 s) |
-| T, depois 1 a 8 | tabela de avatares e transformação |
+| T, depois 1 a 9 ou 0 | tabela de avatares e transformação |
 | M, depois 1 a 0 ou N | quadro de missões (N é a guerra de gangues); X abandona a atual |
 | Roda do mouse ou + / − | zoom, da primeira pessoa até bem longe |
 | I | ficha da pessoa ou do animal na mira |
@@ -58,7 +64,13 @@ Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
 
 ## O mundo
 
-- O chão é plano, gerado em quarteirões ao redor do herói, sem fim.
+- O mundo é gerado em quarteirões ao redor do herói, sem fim.
+- Cada país tem mar ao sul, um rio com pontes, uma serra a oeste e lavouras. Nos sítios, os lavradores plantam, regam e colhem conforme o ciclo da lavoura.
+- Nas obras os pedreiros erguem os prédios aos poucos, e reconstroem o que foi quebrado depois de 40 s de calma.
+- Há pontos de ônibus: as pessoas esperam, o ônibus para e elas embarcam.
+- Moradores aparecem nas janelas e nas portas. Quando um prédio é atingido eles saem, e quem fica preso nos andares pode ser resgatado.
+- O minimapa e o mapa do mundo (Tab) mostram incêndios, assaltos, brigas de gangue, monstros e outras ocorrências em várias cidades. Chegando perto, elas acontecem de verdade.
+- **Lua:** na órbita, suba até o limite e continue segurando Espaço. Lá há uma base sob um domo, astronautas construindo, baixa gravidade e a Terra no céu. Voar alto leva de volta.
 - As cidades têm contorno irregular, centro com arranha-céus escalonados, zona comercial, bairros residenciais, parques, estádio, shopping, feira, vila, área industrial, obras e um monumento. Cada país tem um marco próprio. As vizinhas aparecem no horizonte em versão simplificada.
 - Cinco países se repetem em mosaico, cada um com uma cidade e campo ao redor: Brasil, Japão, França, Egito e Estados Unidos. As cidades são fictícias e geradas, não mapas reais.
 - A partir de 520 m de altitude o jogo passa para um globo com contornos simplificados dos continentes. Ao descer, o herói cai na cidade do país mais próximo.
@@ -72,7 +84,10 @@ Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
 
 ## Avatares
 
-Oito formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Brasa, Colosso, Faísca, Nevasca, Basalto, Vórtice e Umbra. Cada uma muda corpo, velocidade, força, resistência e os poderes V, G e B.
+Dez formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Brasa, Colosso, Faísca, Nevasca, Basalto, Vórtice, Umbra, Mola e Metamorfo. Cada uma muda corpo, velocidade, força, resistência e os poderes V, G e B.
+
+- **Mola** estica os braços para socar de longe (V) e se lança como um estilingue (G).
+- **Metamorfo** vira gorila, lobo, águia, touro, elefante, tiranossauro, cavalo ou gato (G), ou copia o animal na mira.
 
 ![Tabela de avatares](docs/screenshots/31-tabela-de-avatares.jpg)
 
@@ -82,7 +97,16 @@ Oito formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Br
 - Vilões são moradores que ganharam poderes: Piromante, Golias, Vendaval, Aríete (investe e derruba prédios) e Espectro. Há também duas gangues que guerreiam entre si na rua, dois monstros de 22 m (Golem e Leviatã) e a invasão de uma nave-mãe com alienígenas.
 - Sete missões de herói e quatro de vilão mudam a fama.
 - A fama vai de Lenda a Terror mundial. Virar vilão exige muito estrago ou gente ferida: abaixo de -20 você é Encrenqueiro, abaixo de -45 Vilão, abaixo de -75 Terror mundial. O que quebra durante uma luta contra uma ameaça não conta contra você.
-- A polícia só vem com fama de -30 para baixo e estrago recente. Alguém chama, as viaturas chegam pelas ruas, os policiais dão voz de prisão antes de atirar e desistem se perdem você de vista.
+- A polícia só vem com fama de -30 para baixo e estrago recente, em cinco níveis: uma viatura, duas, Tropa de Choque, Exército (tanques e helicóptero) e supersoldados. Os policiais dão voz de prisão antes de atirar e desistem se perdem você de vista.
+- Há assaltos na rua: derrube o ladrão para ajudar a vítima.
+
+## Violência
+
+Quem joga como vilão pode ferir, matar, sequestrar e soltar do alto **apenas adultos**, com sangue e desmembramento. **Crianças e adolescentes não podem ser agarrados nem feridos**: eles só fogem. A chave **Violência e sangue**, no menu de pausa, desliga tudo isso.
+
+## Som
+
+O menu de pausa tem chaves para o som inteiro (tecla J), o volume, **vozes e gritaria** e **trânsito e bichos**. As duas últimas vêm desligadas.
 
 ![Nave-mãe](docs/screenshots/34-nave-mae.jpg)
 
@@ -108,18 +132,22 @@ src/ui, input, audio, save
 
 ## Estado atual
 
-Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, oito avatares, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, gangues, monstros, invasão, polícia de viatura, onze missões, sons de trânsito e vozes, salvamento e três níveis gráficos.
+Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, dez avatares, rios, mar, serra, lavouras, obras, ônibus, resgates, ocorrências no mapa, base na Lua, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, gangues, monstros, invasão, polícia de viatura, onze missões, sons opcionais, salvamento e três níveis gráficos.
 
 **Ainda não feito:** occlusion culling; clima; semáforos; ambulância e bombeiros; árvore de habilidades; música; publicação na web.
 
 **Limitações conhecidas:**
 
-- Salvamentos da primeira versão não são aceitos. Os anteriores às cidades maiores mantêm fama, avatar e horário, mas perdem a posição, a destruição e as lembranças dos moradores.
+- Salvamentos da primeira versão não são aceitos. Os anteriores à geografia nova (rios, mar e serra) mantêm fama, avatar e horário, mas perdem a posição, a destruição e as lembranças dos moradores.
 - As bordas quebradas somem ao recarregar o jogo; o buraco continua.
 - A capa atravessa paredes e objetos.
 - Missões e ameaças em andamento não são salvas.
 - Inimigos andam em linha reta e desviam pouco de prédios; não há busca de caminho.
 - Os sons são sintetizados: as vozes são murmúrios e gritos sem palavras.
+- A Lua é uma região do próprio mundo, pequena em comparação com os países: fora da base só há poeira e crateras.
+- O domo é só visual: atravessa-se voando.
+- Os pontos de ônibus são discretos e os ônibus não seguem linhas com destino.
+- O Metamorfo anima os bichos de forma simples.
 - Depois de 600 pedaços, o escombro mais antigo desaparece.
 - A câmera desvia de prédios, mas não de escombros.
 - Pedestres não são corpos físicos: podem atravessar carros parados e entulho.

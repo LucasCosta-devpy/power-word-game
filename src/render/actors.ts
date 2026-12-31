@@ -59,7 +59,7 @@ export class Actors {
       leg: new Batch(scene, beasts[kind].leg, MAX_ANIMALS * 4, skinned),
       hips: beasts[kind].hips,
     }));
-    this.fallen = Array.from({ length: PropType.Hydrant + 1 }, (_, type) => new Batch(scene, propKit(type as PropType), MAX_FALLEN, solid));
+    this.fallen = Array.from({ length: PropType.Stop + 1 }, (_, type) => new Batch(scene, propKit(type as PropType), MAX_FALLEN, solid));
 
     // Três formatos irregulares para os escombros não parecerem iguais.
     this.debris = [0, 2.1, 4.4].map((seed) => {
