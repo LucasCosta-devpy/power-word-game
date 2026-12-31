@@ -1,14 +1,16 @@
 /**
- * Veículos. No trânsito são cinemáticos (baratos e previsíveis); ao serem
- * atingidos ou levantados viram corpos dinâmicos, deformam e podem explodir.
+ * Veículos num conjunto de vagas. No trânsito são cinemáticos (baratos e
+ * previsíveis); atingidos ou levantados viram corpos dinâmicos, amassam e
+ * explodem. O trânsito nasce e some em volta do jogador.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { GRID, ROAD, roadCoord } from '../shared/constants';
+import { MAX_CARS, ROAD, blockIndex, roadCoord } from '../shared/constants';
 import { distance, lerpAngle, normalize, sub, yawQuat, type Quat, type Vec3 } from '../shared/math';
-import { DIRS, LANE, type CarSpawn } from '../shared/worldgen';
+import type { SavedCar } from '../shared/protocol';
+import { THEMES } from '../shared/themes';
+import { CarType, PAINTS, TRAFFIC_MIX, VEHICLES } from '../shared/vehicles';
+import { DIRS, LANE, isCity, segment, themeAt, type BlockDef } from '../shared/worldgen';
 import { GROUPS, queryBall, queryBox, type SimContext } from './context';
-
-export const CAR_HALF = { sedan: { x: 1, y: 0.7, z: 2.1 }, bus: { x: 1.3, y: 1.45, z: 4.4 } } as const;
 
 interface Route {
   ix: number; iz: number; dir: number;
@@ -16,10 +18,13 @@ interface Route {
   speed: number;
   blocked: number;
   ignoreCars: number;
+  horn: number;
 }
 
 export interface Car {
-  spawn: CarSpawn;
+  uid: number;
+  type: CarType;
+  color: number;
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
   half: { x: number; y: number; z: number };
@@ -30,6 +35,11 @@ export interface Car {
   fuse: number;
   held: boolean;
   prevVel: Vec3;
+  speed: number;
+  rider: boolean;
+  /** Vaga de estacionamento de origem, se houver. */
+  spot: number | null;
+  disturbed: boolean;
 }
 
 export function rotateByQuat(v: Vec3, q: Quat): Vec3 {
@@ -47,47 +57,99 @@ export interface TrafficWorld {
   playerPos: Vec3;
   pedestrianNear(x: number, z: number, radius: number): boolean;
   explode(at: Vec3, radius: number, ignoreCar: number): void;
+  riderThrown(x: number, z: number): void;
 }
 
-export class Vehicles {
-  readonly list: Car[] = [];
+const DESPAWN = 230;
+export const spotId = (block: number, index: number) => block * 8 + index;
 
-  constructor(private ctx: SimContext) {
-    const { R, world, registry, def } = ctx;
-    def.cars.forEach((spawn, i) => {
-      const half = CAR_HALF[spawn.type];
-      const desc = (spawn.traffic ? R.RigidBodyDesc.kinematicPositionBased() : R.RigidBodyDesc.dynamic())
-        .setTranslation(spawn.x, half.y + 0.02, spawn.z)
-        .setRotation(yawQuat(spawn.yaw));
-      const body = world.createRigidBody(desc);
-      const volume = 8 * half.x * half.y * half.z;
-      const mass = spawn.type === 'bus' ? 4500 : 1100;
-      const collider = world.createCollider(
-        R.ColliderDesc.cuboid(half.x, half.y, half.z).setDensity(mass / volume).setFriction(0.7).setRestitution(0.1).setCollisionGroups(GROUPS.dynamic),
-        body,
-      );
-      registry.set(collider.handle, { type: 'car', i });
-      const car: Car = { spawn, body, collider, half, route: null, yaw: spawn.yaw, health: 100, exploded: false, fuse: -1, held: false, prevVel: { x: 0, y: 0, z: 0 } };
-      if (spawn.traffic) {
-        car.route = { ix: spawn.ix, iz: spawn.iz, dir: spawn.dir, path: [], speed: spawn.type === 'bus' ? 7 : 9.5, blocked: 0, ignoreCars: 0 };
-        this.planTurn(car);
-      } else {
-        body.sleep();
-      }
-      this.list.push(car);
+export class Vehicles {
+  readonly slots: (Car | null)[] = new Array(MAX_CARS).fill(null);
+  /** Carros que o jogador moveu e estão longe demais para existir. */
+  private wrecks: SavedCar[] = [];
+  /** Vagas cujo carro já foi retirado. */
+  readonly taken = new Set<number>();
+  private nextUid = 1;
+
+  constructor(private ctx: SimContext) {}
+
+  get list(): Car[] {
+    return this.slots.filter((c): c is Car => c !== null);
+  }
+
+  private create(type: CarType, color: number, x: number, y: number, z: number, rotation: Quat, traffic: boolean): number {
+    const slot = this.slots.indexOf(null);
+    if (slot < 0) return -1;
+    const { R, world, registry } = this.ctx;
+    const { half, mass } = VEHICLES[type];
+    const desc = (traffic ? R.RigidBodyDesc.kinematicPositionBased() : R.RigidBodyDesc.dynamic()).setTranslation(x, y, z).setRotation(rotation);
+    const body = world.createRigidBody(desc);
+    const collider = world.createCollider(
+      R.ColliderDesc.cuboid(half.x, half.y, half.z).setDensity(mass / (8 * half.x * half.y * half.z)).setFriction(0.7).setRestitution(0.1).setCollisionGroups(GROUPS.dynamic),
+      body,
+    );
+    registry.set(collider.handle, { type: 'car', i: slot });
+    this.slots[slot] = {
+      uid: this.nextUid++, type, color, body, collider, half, route: null, yaw: 2 * Math.atan2(rotation.y, rotation.w),
+      health: 100, exploded: false, fuse: -1, held: false, prevVel: { x: 0, y: 0, z: 0 }, speed: 0, rider: false, spot: null, disturbed: false,
+    };
+    return slot;
+  }
+
+  private remove(slot: number) {
+    const car = this.slots[slot];
+    if (!car) return;
+    this.ctx.registry.delete(car.collider.handle);
+    this.ctx.world.removeRigidBody(car.body);
+    this.slots[slot] = null;
+  }
+
+  private save(car: Car): SavedCar {
+    const t = car.body.translation();
+    const q = car.body.rotation();
+    return { type: car.type, color: car.color, x: t.x, y: t.y, z: t.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, health: car.health, exploded: car.exploded };
+  }
+
+  private restore(s: SavedCar) {
+    const slot = this.create(s.type, s.color, s.x, s.y, s.z, { x: s.qx, y: s.qy, z: s.qz, w: s.qw }, false);
+    if (slot < 0) return false;
+    const car = this.slots[slot]!;
+    car.health = s.health;
+    car.exploded = s.exploded;
+    car.disturbed = true;
+    car.body.sleep();
+    return true;
+  }
+
+  savedCars(): SavedCar[] {
+    return this.list.filter((c) => c.disturbed && !c.held).map((c) => this.save(c)).concat(this.wrecks).slice(0, 60);
+  }
+
+  loadSave(cars: SavedCar[], taken: number[]) {
+    this.wrecks = cars.filter((c) => Object.values(c).every((v) => typeof v === 'boolean' || Number.isFinite(v)) && VEHICLES[c.type as CarType]);
+    for (const id of taken) this.taken.add(id);
+  }
+
+  /** Cria os carros estacionados de um quarteirão que acabou de carregar. */
+  loadBlock(def: BlockDef) {
+    def.parked.forEach((p, index) => {
+      const spot = spotId(def.key, index);
+      if (this.taken.has(spot) || this.list.some((c) => c.spot === spot)) return;
+      const slot = this.create(p.type, p.color, p.x, VEHICLES[p.type].half.y + 0.02, p.z, yawQuat(p.yaw), false);
+      if (slot < 0) return;
+      const car = this.slots[slot]!;
+      car.spot = spot;
+      car.yaw = p.yaw;
+      car.body.sleep();
     });
+    this.wrecks = this.wrecks.filter((w) => !(blockIndex(w.x) === def.i && blockIndex(w.z) === def.j && this.restore(w)));
   }
 
   /** Curva de Bézier do fim da faixa atual até o começo da próxima. */
   private planTurn(car: Car) {
     const r = car.route!;
     const { rng } = this.ctx;
-    const inside = (d: number) => {
-      const nx = r.ix + DIRS[d]![0];
-      const nz = r.iz + DIRS[d]![1];
-      return nx >= 0 && nx <= GRID && nz >= 0 && nz <= GRID;
-    };
-    const options = [r.dir, r.dir, (r.dir + 1) % 4, (r.dir + 3) % 4].filter(inside);
+    const options = [r.dir, r.dir, (r.dir + 1) % 4, (r.dir + 3) % 4].filter((d) => segment(r.ix, r.iz, d));
     const next = options.length ? rng.pick(options) : (r.dir + 2) % 4;
     const [ax, az] = DIRS[r.dir]!;
     const [bx, bz] = DIRS[next]!;
@@ -107,9 +169,49 @@ export class Vehicles {
     r.iz += bz;
   }
 
-  /** Tira o carro do trânsito e o entrega à física. */
-  wake(i: number) {
-    const car = this.list[i]!;
+  /** Coloca um carro novo num trecho de rua próximo, fora do colo do jogador. */
+  spawnTraffic(player: Vec3, min: number, max: number) {
+    const { rng } = this.ctx;
+    const pi = Math.round(player.x / 48);
+    const pj = Math.round(player.z / 48);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const ix = pi + rng.int(-4, 4);
+      const iz = pj + rng.int(-4, 4);
+      const dir = rng.int(0, 3);
+      if (!segment(ix, iz, dir)) continue;
+      const [dx, dz] = DIRS[dir]!;
+      const t = rng.range(0.3, 0.7);
+      const x = roadCoord(ix) + dx * 48 * t - dz * LANE;
+      const z = roadCoord(iz) + dz * 48 * t + dx * LANE;
+      const d = Math.hypot(x - player.x, z - player.z);
+      if (d < min || d > max) continue;
+      if (this.list.some((c) => { const p = c.body.translation(); return Math.hypot(p.x - x, p.z - z) < 12; })) continue;
+      let type = rng.pick(TRAFFIC_MIX);
+      const theme = THEMES[themeAt(x, z)]!;
+      const color = type === CarType.Taxi ? theme.taxi : type === CarType.Bus ? 0xf2a51f : rng.pick(PAINTS);
+      if (!isCity(blockIndex(x), blockIndex(z)) && type === CarType.Taxi) type = CarType.Pickup;
+      const yaw = Math.atan2(dx, dz);
+      const slot = this.create(type, color, x, VEHICLES[type].half.y + 0.02, z, yawQuat(yaw), true);
+      if (slot < 0) return false;
+      const car = this.slots[slot]!;
+      car.yaw = yaw;
+      car.rider = type === CarType.Moto;
+      car.route = { ix: ix + dx, iz: iz + dz, dir, path: [], speed: VEHICLES[type].speed * rng.range(0.85, 1.1), blocked: 0, ignoreCars: 0, horn: 0 };
+      this.planTurn(car);
+      return true;
+    }
+    return false;
+  }
+
+  /** Tira o carro do trânsito ou da vaga e o entrega à física. */
+  wake(i: number, traffic?: TrafficWorld) {
+    const car = this.slots[i];
+    if (!car) return;
+    car.disturbed = true;
+    if (car.spot !== null) {
+      this.taken.add(car.spot);
+      car.spot = null;
+    }
     if (!car.route) return;
     const speed = car.route.blocked > 0 ? 0 : car.route.speed;
     car.route = null;
@@ -117,11 +219,16 @@ export class Vehicles {
     const vel = { x: Math.sin(car.yaw) * speed, y: 0, z: Math.cos(car.yaw) * speed };
     car.body.setLinvel(vel, true);
     car.prevVel = vel;
+    if (car.rider) {
+      car.rider = false;
+      const p = car.body.translation();
+      traffic?.riderThrown(p.x + 1, p.z);
+    }
   }
 
   damage(i: number, amount: number, fromWorld: Vec3) {
-    const car = this.list[i]!;
-    if (car.exploded || amount <= 0) return;
+    const car = this.slots[i];
+    if (!car || car.exploded || amount <= 0) return;
     car.health = Math.max(0, car.health - amount);
     // Ponto de amassado em coordenadas locais do veículo.
     const q = car.body.rotation();
@@ -134,7 +241,7 @@ export class Vehicles {
   }
 
   private obstacleAhead(i: number, traffic: TrafficWorld): 'car' | 'other' | null {
-    const car = this.list[i]!;
+    const car = this.slots[i]!;
     const fx = Math.sin(car.yaw);
     const fz = Math.cos(car.yaw);
     const p = car.body.translation();
@@ -149,7 +256,7 @@ export class Vehicles {
     for (const e of queryBox(this.ctx, front, { x: car.half.x + 0.1, y: 0.7, z: 2.8 }, car.yaw)) {
       if (e.type === 'car') {
         if (e.i === i) continue;
-        if (!this.list[e.i]!.route) return 'other';
+        if (!this.slots[e.i]?.route) return 'other';
         if (car.route!.ignoreCars <= 0) return 'car';
       } else return 'other';
     }
@@ -157,25 +264,32 @@ export class Vehicles {
   }
 
   private drive(i: number, dt: number, step: number, traffic: TrafficWorld) {
-    const car = this.list[i]!;
+    const car = this.slots[i]!;
     const r = car.route!;
     r.ignoreCars -= dt;
+    r.horn -= dt;
     // A checagem de obstáculo é escalonada entre os carros.
     if ((step + i) % 6 === 0) {
       const obstacle = this.obstacleAhead(i, traffic);
       if (!obstacle) r.blocked = 0;
       else {
         r.blocked += dt * 6;
+        if (obstacle === 'other' && r.blocked > 1.2 && r.horn <= 0) {
+          r.horn = this.ctx.rng.range(3, 8);
+          const p = car.body.translation();
+          this.ctx.events.push({ t: 'sound', kind: 'horn', x: p.x, y: p.y, z: p.z });
+        }
         if (obstacle === 'car' && r.blocked > 3 + (i % 5) * 0.4) { r.ignoreCars = 2.5; r.blocked = 0; }
         else if (obstacle === 'other' && r.blocked > 3.5) this.turnAround(car);
       }
     }
-    if (r.blocked > 0) return;
+    if (r.blocked > 0) { car.speed = 0; return; }
+    car.speed = r.speed;
     const p = car.body.translation();
     let budget = r.speed * dt;
     let x = p.x;
     let z = p.z;
-    while (budget > 0) {
+    for (let guard = 0; budget > 0 && guard < 8; guard++) {
       const target = r.path[0];
       if (!target) { this.planTurn(car); continue; }
       const dx = target.x - x;
@@ -204,18 +318,43 @@ export class Vehicles {
     r.path = [{ x: p.x + az * LANE * 2 - ax * 3, z: p.z - ax * LANE * 2 - az * 3 }];
   }
 
+  /** Remove o que ficou longe e repõe o trânsito. */
+  private recycle(step: number, player: Vec3) {
+    let traffic = 0;
+    this.slots.forEach((car, i) => {
+      if (!car) return;
+      if (car.route) traffic++;
+      if (car.held) return;
+      const p = car.body.translation();
+      const d = Math.hypot(p.x - player.x, p.z - player.z);
+      // Carros parados e intocados somem antes, para sobrar vaga ao trânsito.
+      if (d < (car.route || car.disturbed ? DESPAWN : 175) && p.y > -5) return;
+      if (car.disturbed && !car.route) {
+        this.wrecks.push(this.save(car));
+        if (this.wrecks.length > 40) this.wrecks.shift();
+      }
+      this.remove(i);
+    });
+    const city = isCity(blockIndex(player.x), blockIndex(player.z));
+    if (traffic < (city ? 30 : 10) && step % 8 === 0) this.spawnTraffic(player, 55, 190);
+  }
+
   update(dt: number, step: number, traffic: TrafficWorld) {
-    this.list.forEach((car, i) => {
+    if (step % 8 === 0) this.recycle(step, traffic.playerPos);
+    this.slots.forEach((car, i) => {
+      if (!car) return;
       if (car.route) {
         this.drive(i, dt, step, traffic);
         // Algo rápido atingindo um carro em trânsito o joga na física.
         if ((step + i) % 2 === 0) {
           for (const e of queryBall(this.ctx, car.body.translation(), car.half.z + 0.3)) {
-            if (e.type === 'chunk') continue;
-            const other = e.type === 'car' && e.i !== i ? this.list[e.i]!.body : null;
-            if (other && !this.list[e.i]!.held && Math.hypot(other.linvel().x, other.linvel().z) > 11) { this.wake(i); break; }
+            const other = e.type === 'car' && e.i !== i ? this.slots[e.i] : null;
+            if (other && !other.held && Math.hypot(other.body.linvel().x, other.body.linvel().z) > 14 && !other.route) { this.wake(i, traffic); break; }
           }
         }
+      } else {
+        const v = car.body.linvel();
+        car.speed = Math.hypot(v.x, v.z);
       }
       if (car.fuse >= 0 && !car.exploded) {
         car.fuse -= dt;
@@ -232,12 +371,11 @@ export class Vehicles {
   }
 
   private explodeCar(i: number, traffic: TrafficWorld) {
-    const car = this.list[i]!;
+    const car = this.slots[i]!;
     car.exploded = true;
-    this.wake(i);
+    this.wake(i, traffic);
     const p = { ...car.body.translation() };
-    this.ctx.events.push({ t: 'burnt', car: i });
-    traffic.explode(p, car.spawn.type === 'bus' ? 8 : 6, i);
+    traffic.explode(p, car.type === CarType.Bus ? 8 : car.type === CarType.Moto ? 4 : 6, i);
     const m = car.body.mass();
     car.body.applyImpulse({ x: 0, y: m * 9, z: 0 }, true);
     car.body.applyTorqueImpulse({ x: m * 2, y: 0, z: m }, true);
@@ -245,13 +383,14 @@ export class Vehicles {
 
   /** Detecta colisões fortes pela mudança brusca de velocidade. */
   postStep(dt: number) {
-    this.list.forEach((car, i) => {
-      if (car.route || car.held || car.body.isSleeping()) return;
+    this.slots.forEach((car, i) => {
+      if (!car || car.route || car.held || car.body.isSleeping()) return;
       const v = car.body.linvel();
       const prev = car.prevVel;
       const dv = Math.hypot(v.x - prev.x, v.y - prev.y + 20 * dt, v.z - prev.z);
       if (dv > 7) {
         const p = car.body.translation();
+        this.wake(i);
         this.damage(i, (dv - 7) * 6, { x: p.x + prev.x, y: p.y + prev.y, z: p.z + prev.z });
         this.ctx.events.push({ t: 'fx', kind: 'crash', x: p.x, y: p.y, z: p.z, s: Math.min(2, dv / 15) });
       }

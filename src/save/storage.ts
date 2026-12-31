@@ -11,7 +11,8 @@ export function parseSave(raw: unknown): SaveData | null {
   const s = raw as Partial<SaveData>;
   // Migrações de versões antigas entram aqui quando o formato mudar.
   if (s.version !== SAVE_VERSION) return null;
-  if (typeof s.seed !== 'number' || !s.player || !Array.isArray(s.broken) || !Array.isArray(s.cars) || !Array.isArray(s.props) || !Array.isArray(s.craters)) return null;
+  if (typeof s.seed !== 'number' || !s.player) return null;
+  if (![s.broken, s.props, s.cars, s.taken, s.craters, s.rubble].every(Array.isArray)) return null;
   if (![s.player.x, s.player.y, s.player.z, s.player.health].every(Number.isFinite)) return null;
   return s as SaveData;
 }

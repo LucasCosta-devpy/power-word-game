@@ -12,6 +12,9 @@
   <div id="hud" hidden>
     <div id="bubbles"></div>
     <div id="damage"></div>
+    <div id="where"><b id="place-city"></b><span id="place-country"></span></div>
+    <div id="compass"><div><i>▲</i><span></span><b></b></div><div><i>▲</i><span></span><b></b></div><div><i>▲</i><span></span><b></b></div></div>
+    <div id="banner"><b></b><span></span></div>
     <div id="crosshair"></div>
     <pre id="perf"></pre>
     <div id="toast"></div>
@@ -29,7 +32,7 @@
 
   <div id="menu" class="screen">
     <h1>SUPERPOWER<small>OPEN WORLD</small></h1>
-    <p>Voe, quebre, arremesse. A cidade reage.</p>
+    <p>Voe entre países, quebre, arremesse. As cidades vivem e reagem.</p>
     <div id="menu-buttons" class="stack" hidden>
       <button id="btn-continue" class="primary">CONTINUAR</button>
       <button id="btn-play" class="primary">JOGAR</button>
@@ -70,6 +73,7 @@
         <select class="quality"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select>
       </label>
       <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" /></label>
+      <label>Vozes faladas <input id="speech" type="checkbox" /></label>
       <button id="btn-restart">Novo jogo</button>
     </div>
   </div>

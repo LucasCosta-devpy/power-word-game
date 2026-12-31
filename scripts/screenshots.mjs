@@ -55,83 +55,85 @@ try {
   const after = await page.evaluate(() => window.__game.state().yaw);
   console.log('ponteiro travado:', locked, '| mouse girou a câmera (rad):', (after - before).toFixed(3));
   await wait(1500);
-  await look(Math.PI, -0.08);
-  await wait(800);
-  await shot('02-cidade');
+  await look(Math.PI, -0.04);
+  await wait(2500);
+  await shot('02-praca');
+  await teleport(18, 1.2, 33);
+  await look(Math.PI * 1.12, -0.12);
+  await wait(1500);
+  await shot('03-pessoas');
 
   // Superforça: levantar e arremessar um carro.
-  await teleport(2.6, 1.2, 12);
+  await teleport(2.6, 1.2, 36);
   await look(Math.PI / 2, -0.05);
   await wait(400);
   await tap('KeyE');
   await wait(1200);
-  await look(Math.PI * 0.8, 0.05);
+  await look(Math.PI * 0.85, 0.05);
   await wait(900);
-  await shot('03-levantando-carro');
+  await shot('04-levantando-carro');
   await page.mouse.move(800, 450);
   await page.mouse.down();
   await wait(1300);
   await page.mouse.up();
   await wait(450);
-  await shot('04-arremesso');
-  await wait(2200);
-  await shot('05-impacto-do-carro');
+  await shot('05-arremesso');
 
-  // Socos em uma fachada.
-  await teleport(13.5, 1.2, 7.4);
-  await look(0, 0.05);
-  await wait(400);
+  // Socos e impactos em um prédio do centro.
+  await teleport(13.5, 1.2, -7.6);
+  await look(Math.PI, 0.05);
+  await wait(800);
+  await shot('06-rua');
   for (let i = 0; i < 7; i++) { await click(); await wait(420); }
   await wait(150);
-  await shot('06-socos');
-
-  // Impacto no chão junto à base de uma torre.
-  await teleport(15, 1.2, 4);
-  for (let i = 0; i < 2; i++) { await tap('KeyQ'); await wait(1500); }
-  await teleport(3, 1.2, 15);
-  for (let i = 0; i < 2; i++) { await tap('KeyQ'); await wait(1500); }
-  await teleport(-6, 1.2, -6);
-  await look(Math.atan2(15 - -6, 15 - -6), 0.28);
-  await wait(500);
-  await shot('07-desabamento');
-  await wait(3500);
-  await shot('08-escombros');
+  await shot('07-socos');
+  for (const [x, z] of [[15, -8], [12, -8], [18, -8]]) { await teleport(x, 1.2, z); await tap('KeyQ'); await wait(1500); }
+  await teleport(2, 1.2, 8);
+  await look(Math.atan2(13, -23), 0.3);
+  await wait(900);
+  await shot('08-destruicao');
 
   // Voo.
+  await teleport(24, 1.2, 30);
   await tap('KeyF');
   await hold(['Space'], 2600);
-  await look(Math.PI * 1.2, -0.42);
-  await wait(1200);
+  await look(Math.PI * 1.2, -0.38);
+  await wait(1500);
   await shot('09-voo');
-  await look(Math.PI * 1.35, -0.12);
-  await hold(['KeyW', 'ShiftLeft'], 900);
+  await look(Math.PI / 2, -0.12);
   await page.keyboard.down('KeyW');
   await page.keyboard.down('ShiftLeft');
-  await wait(500);
+  await wait(1800);
   await shot('10-voo-turbo');
   await page.keyboard.up('ShiftLeft');
   await page.keyboard.up('KeyW');
-
-  // Pedestres reagindo.
-  await teleport(-24, 1.2, -41);
   await tap('KeyF');
-  await wait(1500);
-  await look(Math.PI / 2, -0.16);
-  await tap('KeyQ');
-  await wait(1400);
-  await shot('11-pedestres');
+
+  // Estrada, campo e os outros países.
+  const visit = async (name, x, z, yaw, pitch) => {
+    await teleport(x, 1.2, z);
+    await look(yaw, pitch);
+    await wait(7000);
+    await shot(name);
+  };
+  await visit('11-estrada', 456, 3, Math.PI / 2, -0.06);
+  await visit('12-japao', 888, 38, Math.PI, 0.02);
+  await visit('13-franca', 1752, 38, Math.PI, 0.02);
+  await visit('14-egito', 2616, 38, Math.PI, 0.02);
+  await visit('15-estados-unidos', -840, 38, Math.PI, 0.1);
+  await visit('16-japao-rua', 888 + 30, -3, Math.PI / 2, 0.02);
 
   // Pausa e salvamento, depois retomar após recarregar.
   await page.evaluate(() => document.exitPointerLock());
   await page.keyboard.press('Escape');
   await wait(800);
-  await shot('12-pausa');
+  await shot('17-pausa');
   await page.reload();
   await page.waitForSelector('#btn-continue', { state: 'visible' });
   await page.click('#btn-continue');
   await page.waitForSelector('#hud', { state: 'visible', timeout: 120000 });
   await wait(2500);
-  await shot('13-retomado');
+  await shot('18-retomado');
 } finally {
   console.log('avisos/erros do console:', problems.length ? problems.slice(0, 12) : 'nenhum');
   await browser.close();

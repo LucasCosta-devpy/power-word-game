@@ -1,17 +1,20 @@
 /**
- * Cidade procedural determinística. A simulação (worker) e a renderização
- * geram o mesmo mundo a partir da mesma seed, então a geometria não trafega.
+ * Mundo procedural infinito e determinístico. Cada quarteirão é gerado só a
+ * partir da seed e das suas coordenadas, na simulação e na tela.
  */
 import {
-  BLOCK, BUSES, CELL, CITY_HALF, GRID, LEVEL, PARKED_CARS, PED_COUNT, SIDEWALK, SLAB_T,
-  TRAFFIC_CARS, blockCenter, roadCoord,
+  BLOCK, CELL, CITY_RADIUS, LEVEL, MACRO, PITCH, SIDEWALK, SLAB_T, blockCenter, blockKey, roadCoord,
 } from './constants';
 import { createRng, type Rng } from './rng';
+import { THEMES } from './themes';
+import { CarType, PAINTS, TRAFFIC_MIX } from './vehicles';
 
 export const enum ChunkKind { Wall = 0, Glass = 1, Slab = 2 }
+export const enum PropType { Lamp, Tree, Palm, Sakura, Cypress, Bench, Cart, Hydrant }
+export const enum AnimalKind { Dog, Cat, Pigeon, Cow, Horse, Camel }
 
 export interface ChunkDef {
-  id: number;
+  id: number; // índice dentro do quarteirão
   building: number;
   kind: ChunkKind;
   x: number; y: number; z: number;
@@ -24,60 +27,94 @@ export interface ChunkDef {
 export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola';
 
 export interface BuildingDef {
-  id: number;
-  block: number;
+  id: number; seed: number;
   x: number; z: number;
   nx: number; nz: number;
   levels: number;
   style: BuildingStyle;
   color: number;
-  first: number;
-  count: number;
+  first: number; count: number;
 }
 
-export interface PropDef { id: number; type: 'lamp' | 'tree'; x: number; z: number }
-export interface CarSpawn { type: 'sedan' | 'bus'; color: number; traffic: boolean; x: number; z: number; yaw: number; ix: number; iz: number; dir: number }
-export interface PedSpawn { block: number; corner: number; t: number; dir: 1 | -1; shirt: number; pants: number; skin: number; bravery: number; curiosity: number }
+export type BlockKind = 'centro' | 'comercial' | 'residencial' | 'praca' | 'parque' | 'hospital' | 'escola' | 'fazenda' | 'mata' | 'campo';
 
-export interface WorldDef {
-  seed: number;
-  chunks: ChunkDef[];
+export interface PropDef { type: PropType; x: number; z: number; yaw: number }
+export interface ParkedDef { type: CarType; color: number; x: number; z: number; yaw: number }
+export interface AnimalDef { kind: AnimalKind; x: number; z: number }
+
+export interface BlockDef {
+  key: number; i: number; j: number;
+  theme: number;
+  kind: BlockKind;
+  city: boolean;
+  /** Ruas nas bordas: oeste, leste, norte (-z), sul (+z). */
+  roads: [boolean, boolean, boolean, boolean];
   buildings: BuildingDef[];
+  chunks: ChunkDef[];
   props: PropDef[];
-  cars: CarSpawn[];
-  peds: PedSpawn[];
-  parkBlock: number;
-  spawn: { x: number; y: number; z: number; yaw: number };
+  parked: ParkedDef[];
+  animals: AnimalDef[];
+  people: number;
 }
 
 /** Direções de tráfego: +x, +z, -x, -z */
 export const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 export const LANE = 2.6;
-/** Distância do eixo da rua até o centro de um carro estacionado. */
 export const PARKING = 5.15;
 
-const PALETTES: Record<BuildingStyle, number[]> = {
-  torre: [0x8fa9bf, 0xb7c4cc, 0x6f8598, 0xc9b79c, 0x9a9fb8],
-  comercio: [0xd9825b, 0xe2b36a, 0x86b29a, 0xc96f6f, 0x7ea0c4],
-  casa: [0xe8c9a0, 0xc7dbb0, 0xf0b7a4, 0xb9cbe0, 0xf2e2b0],
-  hospital: [0xeef2f2],
-  escola: [0xd99a4e],
-};
-const CAR_COLORS = [0xd8453b, 0x2f7fd1, 0xf1c232, 0x2e9e6b, 0xe9e9e9, 0x333844, 0x8c5bd1, 0xff7f32];
+const macroOf = (i: number) => Math.floor((i + MACRO / 2) / MACRO);
+export const localOf = (i: number) => i - macroOf(i) * MACRO;
+export const themeOf = (i: number, j: number) => (((macroOf(i) + 2 * macroOf(j)) % THEMES.length) + THEMES.length) % THEMES.length;
+export const themeAt = (x: number, z: number) => themeOf(Math.floor(x / PITCH), Math.floor(z / PITCH));
+export const isCity = (i: number, j: number) => Math.abs(localOf(i)) <= CITY_RADIUS && Math.abs(localOf(j)) <= CITY_RADIUS;
 
-export function blockKind(i: number, j: number): 'centro' | 'comercial' | 'residencial' | 'parque' | 'hospital' | 'escola' {
-  if (i === 1 && j === 3) return 'parque';
-  if (i === 4 && j === 2) return 'hospital';
-  if (i === 1 && j === 1) return 'escola';
-  if ((i === 2 || i === 3) && (j === 2 || j === 3)) return 'centro';
-  if (i >= 1 && i <= 4 && j >= 1 && j <= 4) return 'comercial';
-  return 'residencial';
+/** Trecho de rua vertical (x = linha k) ao lado da fileira j de quarteirões. */
+export const roadV = (k: number, j: number) => localOf(k) === 0 || isCity(k, j) || isCity(k - 1, j);
+/** Trecho de rua horizontal (z = linha k) ao lado da coluna i. */
+export const roadH = (i: number, k: number) => localOf(k) === 0 || isCity(i, k) || isCity(i, k - 1);
+/** Existe rua saindo do cruzamento (ix, iz) na direção dir? */
+export function segment(ix: number, iz: number, dir: number): boolean {
+  if (dir === 0) return roadH(ix, iz);
+  if (dir === 2) return roadH(ix - 1, iz);
+  if (dir === 1) return roadV(ix, iz);
+  return roadV(ix, iz - 1);
 }
 
-function addBuilding(world: WorldDef, rng: Rng, block: number, x: number, z: number, nx: number, nz: number, levels: number, style: BuildingStyle) {
+/** Centro da cidade mais próxima de cada macrorregião vizinha. */
+export function nearbyCities(x: number, z: number) {
+  const mx = macroOf(Math.floor(x / PITCH));
+  const mz = macroOf(Math.floor(z / PITCH));
+  const out: { x: number; z: number; theme: number; distance: number }[] = [];
+  for (let a = -1; a <= 1; a++) {
+    for (let b = -1; b <= 1; b++) {
+      const [i, j] = [(mx + a) * MACRO, (mz + b) * MACRO];
+      const [cx, cz] = [blockCenter(i), blockCenter(j)];
+      out.push({ x: cx, z: cz, theme: themeOf(i, j), distance: Math.hypot(cx - x, cz - z) });
+    }
+  }
+  return out.sort((p, q) => p.distance - q.distance);
+}
+
+export const SPAWN = { x: blockCenter(0), y: 1.2, z: PITCH - 10, yaw: Math.PI };
+
+function districtOf(i: number, j: number, rng: Rng): BlockKind {
+  const li = localOf(i);
+  const lj = localOf(j);
+  if (!isCity(i, j)) {
+    const r = rng.next();
+    return r < 0.18 ? 'fazenda' : r < 0.55 ? 'mata' : 'campo';
+  }
+  if (li === 0 && lj === 0) return 'praca';
+  if (li === -2 && lj === 1) return 'parque';
+  if (li === 2 && lj === -1) return 'hospital';
+  if (li === -2 && lj === -2) return 'escola';
+  const ring = Math.max(Math.abs(li), Math.abs(lj));
+  return ring <= 1 ? 'centro' : ring <= 3 ? 'comercial' : 'residencial';
+}
+
+function addBuilding(block: BlockDef, rng: Rng, x: number, z: number, nx: number, nz: number, levels: number, style: BuildingStyle, color: number) {
   const b: BuildingDef = {
-    id: world.buildings.length, block, x, z, nx, nz, levels, style,
-    color: rng.pick(PALETTES[style]), first: world.chunks.length, count: 0,
+    id: block.buildings.length, seed: rng.int(0, 1e6), x, z, nx, nz, levels, style, color, first: block.chunks.length, count: 0,
   };
   const w = nx * CELL;
   const d = nz * CELL;
@@ -85,8 +122,8 @@ function addBuilding(world: WorldDef, rng: Rng, block: number, x: number, z: num
   const hasDoor = style !== 'torre' || rng.chance(0.5);
   const doorCell = Math.floor(nx / 2);
   // A porta fica na face voltada para a rua mais próxima do quarteirão.
-  const doorFace = z >= blockCenter(Math.floor(block / GRID)) ? 0 : 1;
-  const push = (c: Omit<ChunkDef, 'id' | 'building'>) => world.chunks.push({ id: world.chunks.length, building: b.id, ...c });
+  const doorFace = z >= blockCenter(block.j) ? 0 : 1;
+  const push = (c: Omit<ChunkDef, 'id' | 'building'>) => block.chunks.push({ id: block.chunks.length, building: b.id, ...c });
 
   for (let level = 0; level < levels; level++) {
     const y = level * LEVEL + wallH / 2;
@@ -123,112 +160,115 @@ function addBuilding(world: WorldDef, rng: Rng, block: number, x: number, z: num
       }
     }
   }
-  b.count = world.chunks.length - b.first;
-  world.buildings.push(b);
+  b.count = block.chunks.length - b.first;
+  block.buildings.push(b);
 }
 
-export function generateWorld(seed: number): WorldDef {
-  const rng = createRng(seed);
-  const world: WorldDef = {
-    seed, chunks: [], buildings: [], props: [], cars: [], peds: [], parkBlock: 0,
-    spawn: { x: roadCoord(3), y: 1.2, z: roadCoord(3) + 14, yaw: Math.PI },
-  };
-  const addProp = (type: 'lamp' | 'tree', x: number, z: number) => world.props.push({ id: world.props.length, type, x, z });
+const LOTS = [[-9, -9], [9, -9], [-9, 9], [9, 9]] as const;
 
-  for (let j = 0; j < GRID; j++) {
-    for (let i = 0; i < GRID; i++) {
-      const block = j * GRID + i;
-      const cx = blockCenter(i);
-      const cz = blockCenter(j);
-      const kind = blockKind(i, j);
-      if (kind === 'parque') {
-        world.parkBlock = block;
-        for (let t = 0; t < 26; t++) addProp('tree', cx + rng.range(-14, 14), cz + rng.range(-14, 14));
-      } else if (kind === 'hospital') {
-        addBuilding(world, rng, block, cx, cz, 8, 5, 5, 'hospital');
-      } else if (kind === 'escola') {
-        addBuilding(world, rng, block, cx, cz - 6, 8, 4, 2, 'escola');
-        for (let t = 0; t < 6; t++) addProp('tree', cx - 12 + t * 4.8, cz + 10);
-      } else {
-        for (const [ox, oz] of [[-9, -9], [9, -9], [-9, 9], [9, 9]] as const) {
-          if (kind === 'centro') addBuilding(world, rng, block, cx + ox, cz + oz, 4, 4, rng.int(6, 12), 'torre');
-          else if (kind === 'comercial') addBuilding(world, rng, block, cx + ox, cz + oz, 4, 4, rng.int(2, 4), rng.chance(0.2) ? 'torre' : 'comercio');
-          else addBuilding(world, rng, block, cx + ox, cz + oz, 3, 3, rng.int(1, 2), 'casa');
-        }
-        if (kind === 'residencial') { addProp('tree', cx, cz - 9); addProp('tree', cx, cz + 9); addProp('tree', cx - 9, cz); addProp('tree', cx + 9, cz); }
+export function generateBlock(seed: number, i: number, j: number): BlockDef {
+  const key = blockKey(i, j);
+  const rng = createRng((seed ^ Math.imul(key, 0x9e3779b1)) >>> 0);
+  const theme = themeOf(i, j);
+  const t = THEMES[theme]!;
+  const kind = districtOf(i, j, rng);
+  const block: BlockDef = {
+    key, i, j, theme, kind, city: isCity(i, j),
+    roads: [roadV(i, j), roadV(i + 1, j), roadH(i, j), roadH(i, j + 1)],
+    buildings: [], chunks: [], props: [], parked: [], animals: [], people: 0,
+  };
+  const cx = blockCenter(i);
+  const cz = blockCenter(j);
+  const prop = (type: PropType, x: number, z: number, yaw = 0) => block.props.push({ type, x: cx + x, z: cz + z, yaw });
+  const animal = (k: AnimalKind, x: number, z: number) => block.animals.push({ kind: k, x: cx + x, z: cz + z });
+  const tree = () => rng.pick(t.trees) as PropType;
+  const spread = (n: number, r: number, type: () => PropType) => {
+    for (let k = 0; k < n; k++) prop(type(), rng.range(-r, r), rng.range(-r, r), rng.range(0, 6.28));
+  };
+
+  if (kind === 'centro') {
+    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 4, 4, rng.int(...t.levels.center), rng.chance(0.75) ? 'torre' : 'comercio', rng.pick(t.tower));
+    block.people = 6;
+  } else if (kind === 'comercial') {
+    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 4, 4, rng.int(...t.levels.mid), 'comercio', rng.pick(t.mid));
+    block.people = 5;
+  } else if (kind === 'residencial') {
+    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+    for (const [x, z] of [[0, -9], [0, 9], [-9, 0], [9, 0]] as const) prop(tree(), x, z, rng.range(0, 6.28));
+    block.people = 3;
+    if (rng.chance(0.5)) animal(AnimalKind.Cat, rng.range(-3, 3), rng.range(-3, 3));
+    animal(AnimalKind.Dog, rng.range(-4, 4), rng.range(-4, 4));
+  } else if (kind === 'hospital') {
+    addBuilding(block, rng, cx, cz, 8, 5, 5, 'hospital', 0xf1f4f5);
+    block.people = 5;
+  } else if (kind === 'escola') {
+    addBuilding(block, rng, cx, cz - 6, 8, 4, 2, 'escola', 0xe0a057);
+    for (let k = 0; k < 6; k++) prop(tree(), -12 + k * 4.8, 10);
+    prop(PropType.Bench, -6, 6, Math.PI);
+    prop(PropType.Bench, 6, 6, Math.PI);
+    block.people = 8;
+  } else if (kind === 'praca') {
+    for (const [x, z] of [[-11, -11], [11, -11], [-11, 11], [11, 11], [-11, 0], [11, 0]] as const) prop(tree(), x, z, rng.range(0, 6.28));
+    for (const [x, z, yaw] of [[-5, -7, 0], [5, -7, 0], [-5, 7, Math.PI], [5, 7, Math.PI], [-8, -3, Math.PI / 2], [8, 3, -Math.PI / 2]] as const) prop(PropType.Bench, x, z, yaw);
+    prop(PropType.Cart, -10, 5, Math.PI / 2);
+    prop(PropType.Cart, 10, -5, -Math.PI / 2);
+    for (let k = 0; k < 9; k++) animal(AnimalKind.Pigeon, rng.range(-3, 3), rng.range(2, 8));
+    animal(AnimalKind.Dog, -3, 4);
+    block.people = 16;
+  } else if (kind === 'parque') {
+    spread(26, 14, tree);
+    for (const [x, z, yaw] of [[-3, -6, Math.PI / 2], [3, 6, -Math.PI / 2], [-7, 3, 0]] as const) prop(PropType.Bench, x, z, yaw);
+    for (let k = 0; k < 5; k++) animal(AnimalKind.Pigeon, rng.range(-4, 4), rng.range(-4, 4));
+    animal(AnimalKind.Dog, 5, 5);
+    animal(AnimalKind.Cat, -8, -8);
+    block.people = 8;
+  } else if (kind === 'fazenda') {
+    addBuilding(block, rng, cx - 8, cz - 8, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+    const beast = t.farm === 'cow' ? AnimalKind.Cow : t.farm === 'horse' ? AnimalKind.Horse : AnimalKind.Camel;
+    for (let k = 0; k < 5; k++) animal(beast, rng.range(-2, 14), rng.range(-2, 14));
+    animal(AnimalKind.Dog, -3, -3);
+    spread(5, 17, tree);
+    block.people = 2;
+  } else if (kind === 'mata') {
+    spread(theme === 3 ? 7 : 22, 17, tree);
+    if (rng.chance(0.2)) animal(theme === 3 ? AnimalKind.Camel : AnimalKind.Horse, 0, 0);
+  } else spread(theme === 3 ? 1 : 4, 17, tree);
+
+  if (block.city) {
+    const edge = BLOCK / 2 - 0.8;
+    prop(PropType.Lamp, -edge, -8, Math.PI / 2);
+    prop(PropType.Lamp, edge, 8, -Math.PI / 2);
+    prop(PropType.Lamp, 8, -edge, 0);
+    prop(PropType.Lamp, -8, edge, Math.PI);
+    if (rng.chance(0.6)) prop(PropType.Hydrant, -edge, 6);
+    if (kind === 'comercial' || kind === 'centro') {
+      prop(tree(), edge - 0.2, -12);
+      prop(tree(), -edge + 0.2, 12);
+    }
+    // Carros estacionados na rua a oeste do quarteirão.
+    if (block.roads[0]) {
+      for (const z of [-9, 3]) {
+        if (!rng.chance(0.38)) continue;
+        let type = rng.pick(TRAFFIC_MIX);
+        if (type === CarType.Bus) type = CarType.Hatch;
+        block.parked.push({ type, color: type === CarType.Taxi ? t.taxi : rng.pick(PAINTS), x: roadCoord(i) + PARKING, z: cz + z, yaw: Math.PI });
       }
-      // Postes nas calçadas.
-      const edge = BLOCK / 2 - 0.8;
-      addProp('lamp', cx - edge, cz - 8);
-      addProp('lamp', cx + edge, cz + 8);
-      addProp('lamp', cx + 8, cz - edge);
-      addProp('lamp', cx - 8, cz + edge);
     }
-  }
-
-  // Carros em trânsito: espalhados por trechos distintos das ruas internas.
-  const used = new Set<string>();
-  const freeSegment = () => {
-    for (;;) {
-      const dir = rng.int(0, 3);
-      const [dx, dz] = DIRS[dir]!;
-      const ix = dx !== 0 ? rng.int(0, GRID - 1) : rng.int(0, GRID);
-      const iz = dz !== 0 ? rng.int(0, GRID - 1) : rng.int(0, GRID);
-      // (ix, iz) é o cruzamento de origem; anda no sentido dir.
-      const sx = dx < 0 ? ix + 1 : ix;
-      const sz = dz < 0 ? iz + 1 : iz;
-      const key = `${sx},${sz},${dir}`;
-      if (used.has(key)) continue;
-      used.add(key);
-      const t = rng.range(0.3, 0.7);
-      return {
-        ix: sx + dx, iz: sz + dz, dir,
-        x: roadCoord(sx) + dx * 48 * t - dz * LANE,
-        z: roadCoord(sz) + dz * 48 * t + dx * LANE,
-        yaw: Math.atan2(dx, dz),
-      };
+    // Dois carros garantidos ao lado da praça inicial, para experimentar a força.
+    if (kind === 'praca' && i === 0 && j === 0) {
+      block.parked.length = 0;
+      block.parked.push({ type: CarType.Hatch, color: PAINTS[0]!, x: PARKING, z: cz + 12, yaw: Math.PI });
+      block.parked.push({ type: CarType.Pickup, color: PAINTS[1]!, x: PARKING, z: cz + 2, yaw: Math.PI });
     }
-  };
-  for (let n = 0; n < TRAFFIC_CARS + BUSES; n++) {
-    const bus = n >= TRAFFIC_CARS;
-    world.cars.push({ type: bus ? 'bus' : 'sedan', color: bus ? 0xf0a328 : rng.pick(CAR_COLORS), traffic: true, ...freeSegment() });
+  } else if (rng.chance(0.06) && block.roads[0]) {
+    block.parked.push({ type: CarType.Pickup, color: rng.pick(PAINTS), x: roadCoord(i) + PARKING + 1, z: cz, yaw: Math.PI });
   }
-  // Dois carros ao lado do ponto de partida, para experimentar a superforça.
-  const sx = roadCoord(3);
-  const sz = roadCoord(3);
-  world.cars.push({ type: 'sedan', color: 0xd8453b, traffic: false, x: sx + PARKING, z: sz + 12, yaw: 0, ix: 0, iz: 0, dir: 0 });
-  world.cars.push({ type: 'sedan', color: 0x2f7fd1, traffic: false, x: sx - PARKING, z: sz + 20, yaw: 0, ix: 0, iz: 0, dir: 0 });
-  for (let n = 2; n < PARKED_CARS; n++) {
-    const i = rng.int(1, GRID - 1);
-    const j = rng.int(0, GRID - 1);
-    const side = rng.chance(0.5) ? 1 : -1;
-    const z = blockCenter(j) + rng.range(-10, 10);
-    const x = roadCoord(i) + side * PARKING;
-    if (world.cars.some((c) => Math.hypot(c.x - x, c.z - z) < 7)) continue;
-    world.cars.push({ type: 'sedan', color: rng.pick(CAR_COLORS), traffic: false, x, z, yaw: side > 0 ? 0 : Math.PI, ix: 0, iz: 0, dir: 0 });
-  }
-
-  const startBlocks = [14, 15, 20, 21]; // quarteirões ao redor do ponto de partida
-  for (let n = 0; n < PED_COUNT; n++) {
-    world.peds.push({
-      block: n < 24 ? rng.pick(startBlocks) : rng.int(0, GRID * GRID - 1),
-      corner: rng.int(0, 3), t: rng.next(), dir: rng.chance(0.5) ? 1 : -1,
-      shirt: rng.pick([0xe4572e, 0x17bebb, 0xffc914, 0x76b041, 0x9b5de5, 0xf15bb5, 0xeeeeee, 0x3a86ff]),
-      pants: rng.pick([0x2b2d42, 0x3d405b, 0x5f4b32, 0x1d3557, 0x555b6e]),
-      skin: rng.pick([0xffdbac, 0xf1c27d, 0xc68642, 0x8d5524, 0xe0ac69]),
-      bravery: rng.next(), curiosity: rng.next(),
-    });
-  }
-  return world;
+  return block;
 }
 
 /** Cantos do circuito de calçada de um quarteirão. */
-export function sidewalkCorner(block: number, corner: number): { x: number; z: number } {
-  const i = block % GRID;
-  const j = Math.floor(block / GRID);
+export function sidewalkCorner(i: number, j: number, corner: number): { x: number; z: number } {
   const r = BLOCK / 2 - SIDEWALK / 2;
   const [ox, oz] = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const)[((corner % 4) + 4) % 4]!;
   return { x: blockCenter(i) + ox * r, z: blockCenter(j) + oz * r };
 }
-
-export const WORLD_LIMIT = CITY_HALF + 40;

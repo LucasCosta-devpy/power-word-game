@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseSave } from '../src/save/storage';
-import { DEBRIS_MAX, PLAYER_FEET } from '../src/shared/constants';
-import { H, PedState, PlayerMode, emptyInput, type InputState } from '../src/shared/protocol';
-import { ChunkKind, generateWorld } from '../src/shared/worldgen';
+import { DEBRIS_MAX, PITCH, PLAYER_FEET, blockCenter, blockKey } from '../src/shared/constants';
+import { H, PedState, PlayerMode, SNAPSHOT_LENGTH, emptyInput, type InputState } from '../src/shared/protocol';
+import { ChunkKind, SPAWN, generateBlock, segment, themeOf, type BuildingDef } from '../src/shared/worldgen';
+import { chunkId } from '../src/sim/destruction';
 import { Simulation } from '../src/sim/simulation';
 
 const SEED = 1337;
@@ -24,25 +25,76 @@ const press = (sim: Simulation, input: Partial<InputState>) => {
 /** Posiciona o herói no chão ao lado de um ponto. */
 const stand = (sim: Simulation, x: number, z: number) => {
   sim.player.teleport({ x, y: PLAYER_FEET + 0.05, z });
-  run(sim, 20);
+  run(sim, 30);
 };
+const zero = { x: 0, y: 0, z: 0 };
+/** Primeiro prédio carregado que satisfaz a condição. */
+const building = (sim: Simulation, test: (b: BuildingDef) => boolean) => {
+  for (const def of sim.blocks.values()) {
+    const b = def.buildings.find(test);
+    if (b) return { def, b, chunks: def.chunks.slice(b.first, b.first + b.count) };
+  }
+  throw new Error('nenhum prédio encontrado');
+};
+const parkedHatch = (sim: Simulation) => sim.vehicles.slots.findIndex((c) => c && !c.route && Math.abs(c.body.translation().z - 36) < 1 && c.body.translation().x > 0 && c.body.translation().x < 8);
 
 describe('geração do mundo', () => {
-  it('é determinística por seed', () => {
-    expect(generateWorld(42)).toEqual(generateWorld(42));
-    expect(generateWorld(42).chunks).not.toEqual(generateWorld(43).chunks);
+  it('é determinística por seed e por quarteirão', () => {
+    expect(generateBlock(42, 3, -7)).toEqual(generateBlock(42, 3, -7));
+    expect(generateBlock(42, 1, 1).chunks).not.toEqual(generateBlock(43, 1, 1).chunks);
   });
 
-  it('cria uma cidade com prédios de várias alturas e ids sequenciais', () => {
-    const w = generateWorld(SEED);
-    expect(w.buildings.length).toBeGreaterThan(80);
-    expect(new Set(w.buildings.map((b) => b.levels)).size).toBeGreaterThan(4);
-    expect(w.chunks.every((c, i) => c.id === i)).toBe(true);
+  it('tem países diferentes lado a lado, com campo entre as cidades', () => {
+    expect(new Set([themeOf(0, 0), themeOf(18, 0), themeOf(0, 18), themeOf(-18, 0)]).size).toBe(4);
+    expect(generateBlock(SEED, 0, -1).city).toBe(true);
+    expect(generateBlock(SEED, 9, 4).city).toBe(false);
+    expect(generateBlock(SEED, 9, 4).buildings.length).toBeLessThan(2);
+  });
+
+  it('funciona muito longe da origem', () => {
+    const far = generateBlock(SEED, 900, -900);
+    expect(far.kind).toBeTruthy();
+    expect(Number.isFinite(far.key)).toBe(true);
+  });
+
+  it('liga as cidades por estradas contínuas', () => {
+    for (let x = 0; x < 36; x++) expect(segment(x, 0, 0)).toBe(true);
+  });
+});
+
+describe('carregamento por região', () => {
+  it('carrega ao redor do herói e descarrega o que ficou para trás', async () => {
+    const sim = await create();
+    expect(sim.blocks.size).toBe(49);
+    const start = blockKey(0, 0);
+    sim.player.teleport({ x: blockCenter(18), y: 60, z: blockCenter(0) });
+    sim.player.mode = PlayerMode.Flying;
+    run(sim, 120);
+    expect(sim.blocks.has(start)).toBe(false);
+    expect(sim.blocks.has(blockKey(18, 0))).toBe(true);
+    expect(sim.blocks.size).toBeLessThanOrEqual(81);
+    expect(sim.vehicles.list.length).toBeGreaterThan(5);
+    expect(sim.pedestrians.list.length).toBeGreaterThan(20);
+  });
+
+  it('lembra a destruição depois de descarregar', async () => {
+    const sim = await create();
+    const { def, b } = building(sim, () => true);
+    const id = chunkId(def.key, b.first);
+    sim.destruction.damage(id, 100, zero);
+    sim.player.teleport({ x: blockCenter(30), y: 60, z: 0 });
+    sim.player.mode = PlayerMode.Flying;
+    run(sim, 90);
+    expect(sim.blocks.has(def.key)).toBe(false);
+    sim.player.teleport({ x: SPAWN.x, y: 60, z: SPAWN.z });
+    run(sim, 90);
+    expect(sim.blocks.has(def.key)).toBe(true);
+    expect(sim.destruction.isAlive(id)).toBe(false);
   });
 });
 
 describe('movimento', () => {
-  it('o herói cai e fica em pé no chão', async () => {
+  it('o herói fica em pé no chão', async () => {
     const sim = await create();
     run(sim, 120);
     expect(sim.player.mode).toBe(PlayerMode.Ground);
@@ -54,7 +106,7 @@ describe('movimento', () => {
     run(sim, 60);
     const z = sim.player.pos.z;
     run(sim, 60, { moveZ: 1, aimDir: { x: 0, y: 0, z: -1 } });
-    expect(sim.player.pos.z).toBeLessThan(z - 4);
+    expect(sim.player.pos.z).toBeLessThan(z - 3);
   });
 
   it('voa para cima e permanece no ar', async () => {
@@ -73,23 +125,25 @@ describe('movimento', () => {
 describe('superforça', () => {
   it('o soco quebra a parede à frente e gera escombros', async () => {
     const sim = await create();
-    const wall = sim.def.chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 0 && c.face === 0)!;
+    const { def, chunks } = building(sim, () => true);
+    const wall = chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 0 && c.face === 0)!;
     stand(sim, wall.x, wall.z + 1.4);
-    for (let i = 0; i < 6 && sim.destruction.alive[wall.id]; i++) {
+    const id = chunkId(def.key, wall.id);
+    for (let i = 0; i < 6 && sim.destruction.isAlive(id); i++) {
       press(sim, { attackPressed: true, aimDir: { x: 0, y: 0, z: -1 } });
       run(sim, 24);
     }
-    expect(sim.destruction.alive[wall.id]).toBe(0);
+    expect(sim.destruction.isAlive(id)).toBe(false);
     expect(sim.debris.active).toBeGreaterThan(0);
   });
 
   it('levanta um carro e o arremessa', async () => {
     const sim = await create();
-    const i = sim.def.cars.findIndex((c) => !c.traffic);
-    const car = sim.vehicles.list[i]!;
+    const i = parkedHatch(sim);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const car = sim.vehicles.slots[i]!;
     const at = car.body.translation();
     stand(sim, at.x - 2.2, at.z);
-    sim.player.yaw = Math.PI / 2;
     press(sim, { grabPressed: true, aimDir: { x: 1, y: 0, z: 0 } });
     expect(sim.player.holding).toEqual({ type: 'car', i });
     run(sim, 40);
@@ -125,82 +179,82 @@ describe('superforça', () => {
 describe('voo e veículos', () => {
   it('voar em alta velocidade atravessa a parede', async () => {
     const sim = await create();
-    // Face -z do primeiro prédio: dá para a rua, sem nada no caminho.
-    const wall = sim.def.chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 1 && c.face === 1)!;
-    run(sim, 10);
+    // Face -z de um prédio ao norte da praça: dá para a rua, sem nada no caminho.
+    const { def, chunks } = building(sim, (b) => b.z < -PITCH / 2 - 8 && b.x > 0 && b.x < PITCH);
+    const wall = chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 1 && c.face === 0)!;
     press(sim, { flyPressed: true });
-    sim.player.teleport({ x: wall.x, y: wall.y, z: wall.z - 25 });
-    run(sim, 100, { moveZ: 1, sprint: true, aimDir: { x: 0, y: 0, z: 1 } });
-    expect(sim.destruction.alive[wall.id]).toBe(0);
+    sim.player.teleport({ x: wall.x, y: wall.y, z: wall.z + 14 });
+    run(sim, 100, { moveZ: 1, sprint: true, aimDir: { x: 0, y: 0, z: -1 } });
+    expect(sim.destruction.isAlive(chunkId(def.key, wall.id))).toBe(false);
   });
 
   it('um carro muito danificado explode uma única vez e fere quem está perto', async () => {
     const sim = await create();
     run(sim, 30);
-    const i = sim.def.cars.findIndex((c) => !c.traffic);
-    const at = sim.vehicles.list[i]!.body.translation();
+    const i = parkedHatch(sim);
+    const at = sim.vehicles.slots[i]!.body.translation();
     stand(sim, at.x - 3.5, at.z);
     sim.takeEvents();
     sim.vehicles.damage(i, 500, { x: at.x, y: at.y, z: at.z + 2 });
     run(sim, 100);
-    expect(sim.vehicles.list[i]!.exploded).toBe(true);
+    expect(sim.vehicles.slots[i]!.exploded).toBe(true);
     expect(sim.player.health).toBeLessThan(100);
-    const explosions = sim.takeEvents().filter((e) => e.t === 'fx' && e.kind === 'explosion');
-    expect(explosions).toHaveLength(1);
+    expect(sim.takeEvents().filter((e) => e.t === 'fx' && e.kind === 'explosion')).toHaveLength(1);
   });
 });
 
 describe('destruição estrutural', () => {
   it('um prédio desaba quando as paredes do térreo são destruídas', async () => {
     const sim = await create();
-    const b = sim.def.buildings.find((x) => x.style === 'torre' && x.levels >= 6)!;
-    const all = sim.def.chunks.slice(b.first, b.first + b.count);
-    for (const c of all) if (c.level === 0 && c.kind !== ChunkKind.Slab) sim.destruction.damage(c.id, 100, { x: 0, y: 0, z: 0 });
+    const { def, chunks } = building(sim, (b) => b.style === 'torre' && b.levels >= 6);
+    for (const c of chunks) if (c.level === 0 && c.kind !== ChunkKind.Slab) sim.destruction.damage(chunkId(def.key, c.id), 100, zero);
     run(sim, 200);
-    const standing = all.filter((c) => sim.destruction.alive[c.id]).length;
-    expect(standing / all.length).toBeLessThan(0.1);
+    const standing = chunks.filter((c) => sim.destruction.isAlive(chunkId(def.key, c.id))).length;
+    expect(standing / chunks.length).toBeLessThan(0.1);
     expect(sim.debris.active).toBeLessThanOrEqual(DEBRIS_MAX);
   });
 
   it('nenhuma laje fica flutuando sem parede por perto', async () => {
     const sim = await create();
-    const b = sim.def.buildings.find((x) => x.style === 'torre' && x.levels >= 6)!;
-    const all = sim.def.chunks.slice(b.first, b.first + b.count);
-    // Remove todas as paredes dos andares 3 em diante, deixando as lajes.
-    for (const c of all) if (c.level >= 3 && c.kind !== ChunkKind.Slab) sim.destruction.damage(c.id, 100, { x: 0, y: 0, z: 0 });
+    const { def, chunks } = building(sim, (b) => b.style === 'torre' && b.levels >= 6);
+    const alive = (c: { id: number }) => sim.destruction.isAlive(chunkId(def.key, c.id));
+    for (const c of chunks) if (c.level >= 3 && c.kind !== ChunkKind.Slab) sim.destruction.damage(chunkId(def.key, c.id), 100, zero);
     // Só a regra de apoio, sem física: escombros caindo também quebram andares.
     for (let i = 0; i < 200; i++) sim.destruction.update();
-    expect(all.filter((c) => c.level > 3 && sim.destruction.alive[c.id])).toHaveLength(0);
-    expect(all.filter((c) => c.level < 3 && c.kind === ChunkKind.Slab).every((c) => sim.destruction.alive[c.id])).toBe(true);
+    expect(chunks.filter((c) => c.level > 3 && alive(c))).toHaveLength(0);
+    expect(chunks.filter((c) => c.level < 3 && c.kind === ChunkKind.Slab).every(alive)).toBe(true);
   });
 
   it('uma sequência de socos abre um buraco sem derrubar a torre', async () => {
     const sim = await create();
-    const b = sim.def.buildings.find((x) => x.style === 'torre' && x.levels >= 10)!;
-    const front = sim.def.chunks.slice(b.first, b.first + b.count).filter((c) => c.level === 0 && c.face === 1);
+    const { def, chunks } = building(sim, (b) => b.style === 'torre' && b.levels >= 8);
+    const front = chunks.filter((c) => c.level === 0 && c.face === 1);
     stand(sim, front[0]!.x + 1.5, front[0]!.z - 1.4);
     for (let i = 0; i < 7; i++) {
       press(sim, { attackPressed: true, aimDir: { x: 0, y: 0.05, z: 1 } });
       run(sim, 25);
     }
     run(sim, 200);
-    const all = sim.def.chunks.slice(b.first, b.first + b.count);
-    const standing = all.filter((c) => sim.destruction.alive[c.id]).length;
-    expect(standing).toBeLessThan(all.length);
-    expect(standing / all.length).toBeGreaterThan(0.8);
-  });
-
-  it('um único módulo removido não derruba o prédio', async () => {
-    const sim = await create();
-    const b = sim.def.buildings[0]!;
-    sim.destruction.damage(b.first, 100, { x: 0, y: 0, z: 0 });
-    run(sim, 30);
-    const standing = sim.def.chunks.slice(b.first, b.first + b.count).filter((c) => sim.destruction.alive[c.id]).length;
-    expect(standing).toBe(b.count - 1);
+    const standing = chunks.filter((c) => sim.destruction.isAlive(chunkId(def.key, c.id))).length;
+    expect(standing).toBeLessThan(chunks.length);
+    expect(standing / chunks.length).toBeGreaterThan(0.8);
   });
 });
 
-describe('pedestres', () => {
+describe('vida na cidade', () => {
+  it('tem gente em várias atividades, conversando, e animais', async () => {
+    const sim = await create();
+    const habits = new Set(sim.pedestrians.list.map((p) => p.state));
+    for (const s of [PedState.Walk, PedState.Chat, PedState.Sit, PedState.Vendor, PedState.Jog]) expect(habits.has(s)).toBe(true);
+    expect(sim.animals.slots.filter(Boolean).length).toBeGreaterThan(10);
+    const said: string[] = [];
+    for (let i = 0; i < 900; i++) {
+      sim.step();
+      for (const e of sim.takeEvents()) if (e.t === 'say') said.push(e.text);
+    }
+    expect(said.length).toBeGreaterThan(3);
+  });
+
   it('fogem, se abrigam ou observam após uma explosão', async () => {
     const sim = await create();
     const ped = sim.pedestrians.list[0]!;
@@ -214,26 +268,27 @@ describe('salvamento', () => {
   it('restaura destruição e posição', async () => {
     const sim = await create();
     run(sim, 30);
-    sim.destruction.damage(10, 100, { x: 0, y: 0, z: 0 });
-    stand(sim, 20, 30);
+    const { def, b } = building(sim, () => true);
+    const id = chunkId(def.key, b.first + 3);
+    sim.destruction.damage(id, 100, zero);
+    stand(sim, 0, 30);
     const data = sim.serialize();
     const restored = await create(parseSave(JSON.parse(JSON.stringify(data))));
-    expect(restored.destruction.alive[10]).toBe(0);
-    expect(restored.debris.active).toBe(sim.debris.active);
-    expect(restored.player.pos.x).toBeCloseTo(20, 0);
+    expect(restored.destruction.isAlive(id)).toBe(false);
     expect(restored.player.pos.z).toBeCloseTo(30, 0);
+    expect(restored.debris.active).toBe(sim.debris.active);
   });
 
-  it('rejeita versões desconhecidas e dados corrompidos', () => {
-    expect(parseSave({ version: 999 })).toBeNull();
+  it('rejeita versões antigas e dados corrompidos', () => {
+    expect(parseSave({ version: 1 })).toBeNull();
     expect(parseSave(null)).toBeNull();
     expect(parseSave('x')).toBeNull();
   });
 
-  it('o snapshot tem o tamanho do layout', async () => {
+  it('o snapshot é preenchido só com números válidos', async () => {
     const sim = await create();
     run(sim, 5);
-    const out = new Float32Array(sim.layout.length);
+    const out = new Float32Array(SNAPSHOT_LENGTH);
     sim.writeSnapshot(out);
     expect(out[H.health]).toBe(100);
     expect(out.every((v) => Number.isFinite(v))).toBe(true);

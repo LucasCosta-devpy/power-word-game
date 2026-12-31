@@ -3,13 +3,13 @@ import { Sfx } from './audio/audio';
 import { Input } from './input/input';
 import { GameView, type Quality } from './render/view';
 import { readSave, writeSave } from './save/storage';
-import { DEFAULT_SEED, DT } from './shared/constants';
+import { DEFAULT_SEED, DT, MAX_CARS, blockIndex } from './shared/constants';
 import { lerp, lerpAngle } from './shared/math';
 import {
-  CAR_STRIDE, DEBRIS_STRIDE, H, PED_STRIDE, PROP_STRIDE, snapshotLayout,
-  type FromWorker, type SaveData, type SimEvent, type ToWorker,
+  ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
+  PEDS_AT, PED_STRIDE, SNAPSHOT_LENGTH, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
-import { generateWorld } from './shared/worldgen';
+import { isCity } from './shared/worldgen';
 import { Hud } from './ui/hud';
 import './style.css';
 
@@ -22,14 +22,14 @@ const hud = new Hud();
 const settings = {
   quality: (localStorage.getItem('quality') as Quality | null) ?? 'medium',
   volume: Number(localStorage.getItem('volume') ?? 0.6),
+  speech: localStorage.getItem('speech') !== 'off',
 };
 
 let worker: Worker;
 let view: GameView;
-let layout: ReturnType<typeof snapshotLayout>;
 let prev: Float32Array | null = null;
 let curr: Float32Array | null = null;
-let blended: Float32Array;
+const blended = new Float32Array(SNAPSHOT_LENGTH);
 let receivedAt = 0;
 let interval = DT;
 let playing = false;
@@ -51,10 +51,12 @@ function blend(a: Float32Array, b: Float32Array, t: number) {
   };
   mix(H.px, 3);
   blended[H.yaw] = lerpAngle(a[H.yaw]!, b[H.yaw]!, t);
-  for (let at = layout.carsAt; at < layout.pedsAt; at += CAR_STRIDE) { mix(at, 3); mixQuat(at + 3); }
-  for (let at = layout.pedsAt; at < layout.propsAt; at += PED_STRIDE) { mix(at, 3); blended[at + 3] = lerpAngle(a[at + 3]!, b[at + 3]!, t); }
-  for (let at = layout.propsAt; at < layout.debrisAt; at += PROP_STRIDE) if (a[at] === 1 && b[at] === 1) { mix(at + 1, 3); mixQuat(at + 4); }
-  for (let at = layout.debrisAt; at < layout.length; at += DEBRIS_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
+  // Só interpola a vaga que continua com o mesmo dono nos dois quadros.
+  for (let at = CARS_AT; at < CARS_AT + MAX_CARS * CAR_STRIDE; at += CAR_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 3, 3); mixQuat(at + 6); }
+  for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 1, 3); blended[at + 4] = lerpAngle(a[at + 4]!, b[at + 4]!, t); }
+  for (let at = ANIMALS_AT; at < FALLEN_AT; at += ANIMAL_STRIDE) if (a[at] === b[at] && b[at]) { mix(at + 2, 3); blended[at + 5] = lerpAngle(a[at + 5]!, b[at + 5]!, t); }
+  for (let at = FALLEN_AT; at < DEBRIS_AT; at += FALLEN_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
+  for (let at = DEBRIS_AT; at < SNAPSHOT_LENGTH; at += DEBRIS_STRIDE) if (a[at] === b[at] && b[at]! >= 0) { mix(at + 1, 3); mixQuat(at + 4); }
   return blended;
 }
 
@@ -70,13 +72,10 @@ async function load(save: SaveData | null) {
   $('loading').hidden = false;
   setLoading(0.02, 'Iniciando a simulação…');
   const seed = save?.seed ?? DEFAULT_SEED;
-  const def = generateWorld(seed);
-  layout = snapshotLayout(def.cars.length, def.peds.length, def.props.length);
-  blended = new Float32Array(layout.length);
 
   let simProgress = 0;
   let renderProgress = 0;
-  const report = () => setLoading(0.05 + simProgress * 0.55 + renderProgress * 0.4, 'Construindo a cidade…');
+  const report = () => setLoading(0.05 + simProgress * 0.45 + renderProgress * 0.5, 'Construindo o mundo…');
 
   worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
   const ready = new Promise<void>((resolve, reject) => {
@@ -102,9 +101,8 @@ async function load(save: SaveData | null) {
     };
   });
   send({ t: 'init', seed, save });
-  view = await GameView.create(canvas, def, async (v) => { renderProgress = v; report(); await nextFrame(); });
+  view = await GameView.create(canvas, seed, save, settings.quality, async (v) => { renderProgress = v; report(); await nextFrame(); });
   await ready;
-  view.setQuality(settings.quality);
   setLoading(1, 'Pronto!');
   if (save) input.yaw = Math.PI;
 }
@@ -129,6 +127,7 @@ function resume() {
   input.enabled = true;
   sfx.start();
   sfx.setVolume(settings.volume);
+  sfx.speech = settings.speech;
   send({ t: 'pause', paused: false });
   lockPointer();
 }
@@ -175,9 +174,13 @@ function frame(now: number) {
   if (playing) time += dt;
 
   for (const e of events) {
-    if (e.t === 'say') hud.say(e.ped, e.text, time);
-    else if (e.t === 'toast') hud.toast(e.text);
-    else if (e.t === 'fx') sfx.play(e.kind, Math.hypot(e.x - curr[H.px]!, e.y - curr[H.py]!, e.z - curr[H.pz]!));
+    if (e.t === 'say') {
+      hud.say(e.ped, e.text, time);
+      const at = PEDS_AT + e.ped * PED_STRIDE;
+      sfx.say(e.text, e.voice, curr[at + 1]!, curr[at + 3]!);
+    } else if (e.t === 'toast') hud.toast(e.text);
+    else if (e.t === 'fx') sfx.play(e.kind, e.x, e.y, e.z);
+    else if (e.t === 'sound') sfx.animal(e.kind, e.x, e.y, e.z);
   }
   view.apply(events);
   events.length = 0;
@@ -188,7 +191,12 @@ function frame(now: number) {
 
   hud.update(s);
   hud.updateBubbles(time, (ped, out) => view.projectPed(ped, s, out));
-  sfx.setWind(Math.hypot(s[H.vx]!, s[H.vy]!, s[H.vz]!));
+  const [x, z] = [s[H.px]!, s[H.pz]!];
+  hud.updateWorld(x, z, input.yaw);
+  let people = 0;
+  for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
+  const camera = view.camera.position;
+  sfx.update(s, { x: camera.x, y: camera.y, z: camera.z, yaw: input.yaw }, { city: isCity(blockIndex(x), blockIndex(z)), people });
   perfTimer += dt;
   if (perfTimer > 0.25) {
     perfTimer = 0;
@@ -215,6 +223,12 @@ function bindSettings() {
     settings.volume = Number(volume.value);
     localStorage.setItem('volume', volume.value);
     sfx.setVolume(settings.volume);
+  });
+  const speech = $<HTMLInputElement>('speech');
+  speech.checked = settings.speech;
+  speech.addEventListener('change', () => {
+    settings.speech = sfx.speech = speech.checked;
+    localStorage.setItem('speech', speech.checked ? 'on' : 'off');
   });
 }
 

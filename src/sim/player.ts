@@ -3,10 +3,9 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { PLAYER_FEET, PLAYER_HALF_HEIGHT, PLAYER_RADIUS } from '../shared/constants';
 import { add, clamp, distance, length, lerp, normalize, scale, sub, yawQuat, lerpAngle, type Quat, type Vec3 } from '../shared/math';
 import { Hint, PlayerMode, type InputState } from '../shared/protocol';
-import { WORLD_LIMIT } from '../shared/worldgen';
 import { GROUPS, queryBall, type SimContext } from './context';
 import type { DebrisPool } from './debris';
-import { PROP_CENTER, type Props } from './props';
+import type { Props } from './props';
 import type { Vehicles } from './vehicles';
 
 export type HoldRef = { type: 'car' | 'debris' | 'prop'; i: number };
@@ -19,6 +18,7 @@ export interface PlayerHost {
   shockwave(center: Vec3, radius: number, power: number): void;
   sweep(pos: Vec3, vel: Vec3, radius: number): number;
   notifyPower(at: Vec3, radius: number): void;
+  riderThrown(x: number, z: number): void;
 }
 
 const WALK = 7;
@@ -79,15 +79,15 @@ export class Player {
 
   private heldBody(ref: HoldRef): { body: RAPIER.RigidBody; collider: RAPIER.Collider; half: number } {
     if (ref.type === 'car') {
-      const c = this.host.vehicles.list[ref.i]!;
+      const c = this.host.vehicles.slots[ref.i]!;
       return { body: c.body, collider: c.collider, half: c.half.y };
     }
     if (ref.type === 'debris') {
       const d = this.host.debris.slots[ref.i]!;
       return { body: d.body, collider: d.collider, half: d.hy };
     }
-    const p = this.host.props.list[ref.i]!;
-    return { body: p.body!, collider: p.collider!, half: 0.4 };
+    const p = this.host.props.fallen[ref.i]!;
+    return { body: p.body, collider: p.collider, half: 0.4 };
   }
 
   /** Objeto mais próximo que pode ser levantado; carros têm prioridade. */
@@ -100,11 +100,17 @@ export class Player {
       if (e.type === 'chunk' || e.type === 'ground') continue;
       let at: Vec3;
       let bias = 0;
-      if (e.type === 'car') at = this.host.vehicles.list[e.i]!.body.translation();
-      else if (e.type === 'debris') { at = this.host.debris.slots[e.i]!.body.translation(); bias = 2; }
-      else {
-        const p = this.host.props.list[e.i]!;
-        at = p.body ? p.body.translation() : { x: p.def.x, y: PROP_CENTER[p.def.type], z: p.def.z };
+      if (e.type === 'car') {
+        const car = this.host.vehicles.slots[e.i];
+        if (!car) continue;
+        at = car.body.translation();
+      } else if (e.type === 'debris') {
+        at = this.host.debris.slots[e.i]!.body.translation();
+        bias = 2;
+      } else {
+        const p = this.host.props.position(e.i);
+        if (!p) continue;
+        at = p;
         bias = 2.5;
       }
       const score = distance(at, this.pos) + bias;
@@ -116,10 +122,16 @@ export class Player {
   private grab(ref: HoldRef) {
     const { R } = this.ctx;
     if (ref.type === 'car') {
+      const car = this.host.vehicles.slots[ref.i]!;
+      if (car.rider) this.host.riderThrown(car.body.translation().x + 1, car.body.translation().z);
+      car.rider = false;
       this.host.vehicles.wake(ref.i);
-      this.host.vehicles.list[ref.i]!.held = true;
+      car.held = true;
     } else if (ref.type === 'prop') {
-      this.host.props.topple(ref.i);
+      const slot = this.host.props.topple(ref.i);
+      if (slot === null) return;
+      ref = { type: 'prop', i: slot };
+      this.host.props.fallen[slot]!.held = true;
     } else {
       const d = this.host.debris.slots[ref.i]!;
       d.held = true;
@@ -149,10 +161,11 @@ export class Player {
     h.body.setLinvel(linvel, true);
     h.body.setAngvel({ x: rng.range(-spin, spin), y: rng.range(-spin, spin), z: rng.range(-spin, spin) }, true);
     if (ref.type === 'car') {
-      const car = this.host.vehicles.list[ref.i]!;
+      const car = this.host.vehicles.slots[ref.i]!;
       car.held = false;
       car.prevVel = { ...linvel };
-    } else if (ref.type === 'debris') {
+    } else if (ref.type === 'prop') this.host.props.fallen[ref.i]!.held = false;
+    else {
       const d = this.host.debris.slots[ref.i]!;
       d.held = false;
       d.projectile = length(linvel) > 17;
@@ -300,9 +313,9 @@ export class Player {
     const grounded = this.controller.computedGrounded();
     const fallSpeed = -this.vel.y;
     const next = {
-      x: clamp(this.pos.x + m.x, -WORLD_LIMIT, WORLD_LIMIT),
+      x: this.pos.x + m.x,
       y: clamp(this.pos.y + m.y, PLAYER_FEET, CEILING),
-      z: clamp(this.pos.z + m.z, -WORLD_LIMIT, WORLD_LIMIT),
+      z: this.pos.z + m.z,
     };
     const onGround = grounded || next.y <= PLAYER_FEET + 0.01;
     // Anula a velocidade nos eixos bloqueados.
@@ -359,9 +372,8 @@ export class Player {
     this.sinceHurt += dt;
     if (this.health <= 0) {
       this.release({ x: 0, y: 0, z: 0 }, 0);
-      this.teleport(this.ctx.def.spawn);
       this.health = 100;
-      this.ctx.events.push({ t: 'toast', text: 'Você foi nocauteado e se recuperou na praça central.' });
+      this.ctx.events.push({ t: 'toast', text: 'Você foi nocauteado, mas a regeneração trouxe você de volta.' });
     }
     if (this.sinceHurt > 4) this.health = Math.min(100, this.health + 4 * dt);
     this.energy = Math.min(100, this.energy + 11 * dt);

@@ -6,7 +6,7 @@ import { GROUPS, type SimContext } from './context';
 export interface DebrisSlot {
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
-  chunk: number; // -1 = livre
+  color: number; // -1 = livre
   hx: number; hy: number; hz: number;
   held: boolean;
   /** Arremessado pelo jogador: quebra o que atingir. Escombro comum não. */
@@ -31,17 +31,17 @@ export class DebrisPool {
       const collider = world.createCollider(R.ColliderDesc.cuboid(0.5, 0.5, 0.5).setDensity(110).setFriction(0.8).setCollisionGroups(GROUPS.dynamic), body);
       body.setEnabled(false);
       registry.set(collider.handle, { type: 'debris', i });
-      this.slots.push({ body, collider, chunk: -1, hx: 0.5, hy: 0.5, hz: 0.5, held: false, projectile: false });
+      this.slots.push({ body, collider, color: -1, hx: 0.5, hy: 0.5, hz: 0.5, held: false, projectile: false });
     }
   }
 
-  spawn(chunk: number, pos: Vec3, half: Vec3, linvel: Vec3, rotation?: Quat): number {
+  spawn(color: number, pos: Vec3, half: Vec3, linvel: Vec3, rotation?: Quat): number {
     let i = this.cursor;
     for (let n = 0; n < DEBRIS_MAX && this.slots[i]!.held; n++) i = (i + 1) % DEBRIS_MAX;
     this.cursor = (i + 1) % DEBRIS_MAX;
     const s = this.slots[i]!;
     const { rng } = this.ctx;
-    s.chunk = chunk;
+    s.color = color;
     s.projectile = false;
     s.hx = half.x; s.hy = half.y; s.hz = half.z;
     s.body.setEnabled(true);
@@ -58,13 +58,13 @@ export class DebrisPool {
 
   get active(): number {
     let n = 0;
-    for (const s of this.slots) if (s.chunk >= 0) n++;
+    for (const s of this.slots) if (s.color >= 0) n++;
     return n;
   }
 
   updateAdaptive(focus: Vec3) {
     for (const s of this.slots) {
-      if (s.chunk < 0 || s.held) continue;
+      if (s.color < 0 || s.held) continue;
       const near = distance(s.body.translation(), focus) < FREEZE_DISTANCE;
       if (s.body.isEnabled() !== near) s.body.setEnabled(near);
     }

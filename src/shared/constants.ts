@@ -1,21 +1,27 @@
 /** Passo fixo da simulação: a física não depende do FPS da tela. */
 export const DT = 1 / 60;
 
-export const GRID = 6; // quarteirões por lado
-export const PITCH = 48; // distância entre eixos de ruas
+export const PITCH = 48; // distância entre eixos de ruas (um quarteirão)
 export const ROAD = 12;
 export const BLOCK = PITCH - ROAD;
 export const SIDEWALK = 3;
-export const CITY_HALF = (GRID * PITCH) / 2;
 export const CELL = 3; // largura de um módulo de fachada
 export const LEVEL = 3; // altura de um andar
 export const SLAB_T = 0.3;
 
+/** Cada "país" é uma área de MACRO x MACRO quarteirões com uma cidade no meio. */
+export const MACRO = 18;
+export const CITY_RADIUS = 4;
+
 export const DEBRIS_MAX = 320;
-export const PED_COUNT = 80;
-export const TRAFFIC_CARS = 22;
-export const PARKED_CARS = 14;
-export const BUSES = 3;
+export const MAX_CARS = 64;
+export const MAX_PEDS = 180;
+export const MAX_ANIMALS = 60;
+export const MAX_FALLEN = 80;
+
+/** Raio (em quarteirões) com física ativa e com gente e bichos. */
+export const SIM_RADIUS = 3;
+export const LIFE_RADIUS = 2;
 
 export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HALF_HEIGHT = 0.55;
@@ -24,5 +30,8 @@ export const PLAYER_FEET = PLAYER_HALF_HEIGHT + PLAYER_RADIUS;
 
 export const DEFAULT_SEED = 1337;
 
-export const roadCoord = (i: number) => -CITY_HALF + i * PITCH;
-export const blockCenter = (i: number) => roadCoord(i) + PITCH / 2;
+export const roadCoord = (k: number) => k * PITCH;
+export const blockCenter = (i: number) => i * PITCH + PITCH / 2;
+export const blockIndex = (x: number) => Math.floor(x / PITCH);
+export const blockKey = (i: number, j: number) => (i + 2048) * 4096 + (j + 2048);
+export const keyCoords = (key: number) => ({ i: Math.floor(key / 4096) - 2048, j: (key % 4096) - 2048 });

@@ -1,24 +1,26 @@
 /** Junta cena, câmera e atores. Só lê snapshots; nenhuma regra de jogo mora aqui. */
 import * as THREE from 'three';
-import { H, PlayerMode, type SimEvent } from '../shared/protocol';
-import type { WorldDef } from '../shared/worldgen';
+import { PITCH } from '../shared/constants';
+import { H, PlayerMode, type SaveData, type SimEvent } from '../shared/protocol';
+import { SPAWN } from '../shared/worldgen';
 import { Actors } from './actors';
 import { City } from './city';
 import { Effects } from './effects';
 import { Environment } from './environment';
 import { Hero } from './hero';
+import { shared } from './kit';
 
 export type Quality = 'low' | 'medium' | 'high';
 export const QUALITY = {
-  low: { pixelRatio: 0.8, shadows: 0, particles: 900 },
-  medium: { pixelRatio: 1.25, shadows: 2048, particles: 2000 },
-  high: { pixelRatio: 2, shadows: 4096, particles: 3200 },
+  low: { pixelRatio: 0.8, shadows: 0, particles: 900, radius: 3, detail: 45 },
+  medium: { pixelRatio: 1, shadows: 2048, particles: 2000, radius: 4, detail: 70 },
+  high: { pixelRatio: 1.5, shadows: 4096, particles: 3200, radius: 6, detail: 100 },
 } as const;
 
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.3, 1200);
+  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.5, 900);
   private environment: Environment;
   private effects: Effects;
   private city!: City;
@@ -28,6 +30,7 @@ export class GameView {
   private velocity = new THREE.Vector3();
   private focus = new THREE.Vector3();
   private distance = 7;
+  private baseRadius = 4;
   private ray = new THREE.Ray();
   /** Direção da mira, atualizada a cada quadro. */
   readonly aim = new THREE.Vector3(0, 0, -1);
@@ -42,10 +45,14 @@ export class GameView {
     this.hero = new Hero(this.scene);
   }
 
-  static async create(canvas: HTMLCanvasElement, def: WorldDef, onProgress: (v: number) => Promise<void>) {
+  static async create(canvas: HTMLCanvasElement, seed: number, save: SaveData | null, quality: Quality, onProgress: (v: number) => Promise<void>) {
     const view = new GameView(canvas);
-    view.city = await City.create(view.scene, def, onProgress);
-    view.actors = new Actors(view.scene, def, view.city.colors);
+    view.city = new City(view.scene, seed, save);
+    view.actors = new Actors(view.scene);
+    view.setQuality(quality);
+    const start = save?.player ?? SPAWN;
+    view.playerPos.set(start.x, start.y, start.z);
+    await view.city.prime(view.playerPos, onProgress);
     return view;
   }
 
@@ -65,6 +72,9 @@ export class GameView {
       if (o instanceof THREE.Mesh) for (const m of [o.material].flat()) m.needsUpdate = true;
     });
     this.effects.setLimit(config.particles);
+    this.city.radius = this.baseRadius = config.radius;
+    this.city.detail = config.detail;
+    this.environment.setRange(config.radius * PITCH + 30);
     this.resize();
   }
 
@@ -79,17 +89,17 @@ export class GameView {
 
   apply(events: SimEvent[]) {
     for (const e of events) {
-      if (e.t === 'broken') this.city.break(e.ids);
+      if (e.t === 'broken') this.city.break(e.block, e.ids);
+      else if (e.t === 'propDown') this.city.propDown(e.block, e.index);
       else if (e.t === 'fx') this.effects.play(e.kind, e.x, e.y, e.z, e.s, this.playerPos.distanceTo(this.focus.set(e.x, e.y, e.z)));
       else if (e.t === 'dent') this.actors.dent(e.car, e.lx, e.ly, e.lz, e.amount);
-      else if (e.t === 'burnt') this.actors.burn(e.car);
     }
   }
 
   /** Projeta a posição de um pedestre na tela, para os balões de fala. */
   projectPed(i: number, snapshot: Float32Array, out: { x: number; y: number }): boolean {
     const p = this.actors.pedPosition(i, snapshot, this.focus);
-    if (p.distanceTo(this.camera.position) > 45) return false;
+    if (p.distanceTo(this.camera.position) > 32) return false;
     p.project(this.camera);
     out.x = (p.x * 0.5 + 0.5) * window.innerWidth;
     out.y = (-p.y * 0.5 + 0.5) * window.innerHeight;
@@ -97,7 +107,7 @@ export class GameView {
   }
 
   render(s: Float32Array, yaw: number, pitch: number, time: number, dt: number) {
-    this.city.flush();
+    shared.time.value = time;
     this.playerPos.set(s[H.px]!, s[H.py]!, s[H.pz]!);
     this.velocity.set(s[H.vx]!, s[H.vy]!, s[H.vz]!);
     const mode = s[H.mode]! as PlayerMode;
@@ -109,7 +119,11 @@ export class GameView {
       const back = 1.6 / speed;
       this.effects.trail(this.playerPos.x - this.velocity.x * back, this.playerPos.y - this.velocity.y * back, this.playerPos.z - this.velocity.z * back);
     }
-    this.actors.update(s, time, dt);
+    // Do alto enxerga-se mais longe.
+    this.city.radius = this.baseRadius + Math.max(0, Math.min(2, Math.floor((this.playerPos.y - 8) / 14)));
+    this.environment.setRange(this.city.radius * PITCH + 30, dt);
+    this.city.update(this.playerPos, speed > 30 ? 3 : 1);
+    this.actors.update(s, this.camera.position, time, dt);
 
     // Câmera em terceira pessoa sobre o ombro.
     this.aim.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
@@ -134,7 +148,7 @@ export class GameView {
     this.camera.position.y += (Math.random() - 0.5) * shake * 0.5;
 
     this.effects.update(dt);
-    this.environment.follow(this.playerPos);
+    this.environment.follow(this.playerPos, this.camera.position, time, dt);
     this.renderer.render(this.scene, this.camera);
   }
 }

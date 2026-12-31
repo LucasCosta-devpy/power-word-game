@@ -1,123 +1,312 @@
 /**
- * Desenha os módulos dos prédios com instancing, um grupo por quarteirão para
- * o frustum culling descartar o que está fora da tela.
+ * Mundo visível, montado por quarteirão ao redor do jogador. Cada quarteirão tem
+ * uma malha de chão e objetos, uma de prédios distantes e, só de perto, uma
+ * detalhada. Quebrar um módulo zera o trecho de índices dele, sem refazer nada.
  */
 import * as THREE from 'three';
-import { blockCenter, GRID } from '../shared/constants';
-import { ChunkKind, type ChunkDef, type WorldDef } from '../shared/worldgen';
-import { concreteTexture, glassTexture, windowWallTexture } from './textures';
+import { BLOCK, CELL, PITCH, blockCenter, blockIndex, blockKey } from '../shared/constants';
+import type { SaveData } from '../shared/protocol';
+import { THEMES } from '../shared/themes';
+import { ChunkKind, PropType, generateBlock, type BlockDef, type BuildingDef, type ChunkDef } from '../shared/worldgen';
+import { groundKit } from './ground';
+import { FIXED, K, kitMaterial, packTone, type Template } from './kit';
+import { propKit } from './models';
+import { MODULES, slabModule, type Lod } from './modules';
 
-/** Caixa unitária cujas bordas usam uma área lisa da textura. */
-function panelGeometry() {
-  const g = new THREE.BoxGeometry(1, 1, 1);
-  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-  // Faces 0..3 (±x, ±y) são as bordas; 4 e 5 (±z) são as faces principais.
-  for (let i = 0; i < 16; i++) uv.setXY(i, uv.getX(i) * 0.1 + 0.02, uv.getY(i) * 0.1 + 0.02);
-  return g;
+const hash = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
+const FACE_YAW = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
+
+interface Placement {
+  t: Template;
+  x: number; y: number; z: number;
+  cos: number; sin: number;
+  stretch: number;
+  color: number;
+  /** Semente das salas atrás do vidro. */
+  seed: number;
 }
 
-type Surface = 'window' | 'solid' | 'glass' | 'slab';
+/** [primeiro índice, quantidade] */
+type Range = [number, number];
+
+interface Block {
+  def: BlockDef;
+  center: THREE.Vector3;
+  ground: THREE.Mesh;
+  groundRanges: Range[];
+  far: THREE.Mesh | null;
+  farRanges: Range[];
+  near: THREE.Mesh | null;
+  nearRanges: Range[];
+  bounds: THREE.Box3[];
+}
+
+const packed = new WeakMap<Template, Uint8Array>();
+
+function merge(list: Placement[], material: THREE.Material, center: THREE.Vector3) {
+  let vertices = 0;
+  let indices = 0;
+  for (const p of list) {
+    vertices += p.t.position.length / 3;
+    indices += p.t.index.length;
+  }
+  const position = new Float32Array(vertices * 3);
+  const normal = new Int8Array(vertices * 4);
+  const uv = new Float32Array(vertices * 2);
+  const tone = new Uint8Array(vertices * 4);
+  const index = new Uint32Array(indices);
+  const ranges: Range[] = [];
+  let v = 0;
+  let n = 0;
+  for (const p of list) {
+    const { t, cos, sin, stretch } = p;
+    let bytes = packed.get(t);
+    if (!bytes) packed.set(t, (bytes = packTone(t.tone)));
+    const color = [((p.color >> 16) & 255) / 255, ((p.color >> 8) & 255) / 255, (p.color & 255) / 255];
+    const seed = [hash(p.seed * 1.7) * 255, hash(p.seed * 2.3 + 5) * 255, hash(p.seed * 3.1 + 9) * 255];
+    const count = t.position.length / 3;
+    for (let i = 0; i < count; i++) {
+      const x = t.position[i * 3]! * stretch;
+      const z = t.position[i * 3 + 2]!;
+      const o = v + i;
+      position[o * 3] = p.x + x * cos + z * sin - center.x;
+      position[o * 3 + 1] = p.y + t.position[i * 3 + 1]!;
+      position[o * 3 + 2] = p.z - x * sin + z * cos - center.z;
+      const nx = t.normal[i * 3]!;
+      const nz = t.normal[i * 3 + 2]!;
+      normal[o * 4] = Math.round((nx * cos + nz * sin) * 127);
+      normal[o * 4 + 1] = Math.round(t.normal[i * 3 + 1]! * 127);
+      normal[o * 4 + 2] = Math.round((-nx * sin + nz * cos) * 127);
+      uv[o * 2] = t.uv[i * 2]!;
+      uv[o * 2 + 1] = t.uv[i * 2 + 1]!;
+      const kind = bytes[i * 4 + 3]!;
+      const fixed = kind >= FIXED;
+      const glass = kind === K.glass + FIXED;
+      for (let c = 0; c < 3; c++) tone[o * 4 + c] = glass ? seed[c]! : bytes[i * 4 + c]! * (fixed ? 1 : color[c]!);
+      tone[o * 4 + 3] = kind;
+    }
+    for (let i = 0; i < t.index.length; i++) index[n + i] = t.index[i]! + v;
+    ranges.push([n, t.index.length]);
+    v += count;
+    n += t.index.length;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('tone', new THREE.BufferAttribute(tone, 4, true));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.computeBoundingSphere();
+  const mesh = new THREE.Mesh(g, material);
+  mesh.position.copy(center);
+  mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  return { mesh, ranges };
+}
+
+function hide(mesh: THREE.Mesh | null, range: Range | undefined) {
+  if (!mesh || !range) return;
+  const index = mesh.geometry.index!;
+  (index.array as Uint32Array).fill(0, range[0], range[0] + range[1]);
+  index.addUpdateRange(range[0], range[1]);
+  index.needsUpdate = true;
+}
+
+/** Escolhe o módulo visual de cada peça física. */
+function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef): { lod: Lod; yaw: number; stretch: number } {
+  const r = hash(b.seed + c.id * 1.31);
+  if (c.kind === ChunkKind.Slab) {
+    const hw = (b.nx * CELL) / 2;
+    const hd = (b.nz * CELL) / 2;
+    const [ox, oz] = [c.x - b.x, c.z - b.z];
+    const roof = c.level === b.levels - 1;
+    // Na França os prédios médios também têm telhado inclinado, de ardósia.
+    const house = roof && (b.style === 'casa' || (b.style === 'comercio' && THEMES[def.theme]!.country === 'França'));
+    return {
+      yaw: 0, stretch: 1,
+      lod: slabModule({
+        w: c.hx * 2, d: c.hz * 2, type: roof ? (house ? 'house' : 'roof') : 'floor',
+        edges: [ox + c.hx > hw - 0.01, ox - c.hx < 0.01 - hw, oz + c.hz > hd - 0.01, oz - c.hz < 0.01 - hd],
+        ox: house ? ox : 0, oz: house ? oz : 0, half: hw,
+        gear: roof ? (house ? b.seed % 2 : Math.floor(r * 6)) : 9,
+        tile: house ? THEMES[def.theme]!.roof : 0,
+      }),
+    };
+  }
+  const pick = <T>(list: readonly T[], n = r) => list[Math.floor(n * list.length) % list.length]!;
+  const country = THEMES[def.theme]!.country;
+  const shutters = () => MODULES.home[Math.floor(hash(b.seed * 3) * 3) * 2 + (r > 0.7 ? 1 : 0)]!;
+  let lod: Lod;
+  if (country === 'Egito' && b.style !== 'hospital' && (b.style !== 'comercio' || c.level > 0)) {
+    // Fachadas de reboco, com janelas pequenas, no lugar das cortinas de vidro.
+    lod = c.kind === ChunkKind.Glass || r > 0.45 ? MODULES.desert[b.seed % 2 === 0 && c.level > 0 && r > 0.85 ? 1 : 0]! : MODULES.plaster[0]!;
+  } else if (country === 'França' && b.style === 'comercio' && c.kind === ChunkKind.Wall) {
+    lod = c.level > 0 && hash(b.seed + c.level) > 0.7 ? MODULES.plaster[2]! : shutters();
+  } else if (country === 'Japão' && b.style === 'comercio' && c.kind === ChunkKind.Wall && c.level > 0 && r > 0.8) {
+    lod = pick(MODULES.neon, hash(c.id * 3.7 + b.seed));
+  } else if (c.kind === ChunkKind.Glass) lod = b.style === 'comercio' && c.level === 0 ? pick(MODULES.shop, hash(b.seed * 7)) : pick(MODULES.curtain);
+  else if (b.style === 'torre') lod = pick(MODULES.pier);
+  else if (b.style === 'casa') lod = shutters();
+  else if (b.style === 'hospital') lod = pick(MODULES.strip);
+  else if (b.style === 'escola') lod = pick(MODULES.schoolStrip);
+  else {
+    const set = country === 'Brasil' || country === 'Japão' || b.seed % 3 === 0 ? MODULES.plaster : MODULES.brick;
+    // Sacadas formam colunas; o resto varia ao acaso. Nunca no térreo.
+    const column = hash(b.seed * 31 + c.face * 7 + Math.round(c.x + c.z)) > 0.72;
+    lod = c.level > 0 && column ? set[2]! : set[r > 0.78 ? 1 : 0]!;
+  }
+  const width = (c.face < 2 ? c.hx : c.hz) * 2;
+  return { lod, yaw: FACE_YAW[c.face]!, stretch: width / CELL };
+}
 
 export class City {
-  private meshOf: (THREE.InstancedMesh | null)[];
-  private indexOf: Uint32Array;
-  readonly alive: Uint8Array;
-  readonly colors: THREE.Color[] = [];
-  private bounds: THREE.Box3[] = [];
-  private dirty = new Set<THREE.InstancedMesh>();
+  private blocks = new Map<number, Block>();
+  private destroyed = new Map<number, Set<number>>();
+  private down = new Map<number, Set<number>>();
+  private material = kitMaterial();
+  private props = new Map<PropType, Template>();
+  /** Raio visível em quarteirões e distância do detalhe completo em metros. */
+  radius = 5;
+  detail = 75;
 
-  private constructor(private def: WorldDef) {
-    this.meshOf = new Array(def.chunks.length).fill(null);
-    this.indexOf = new Uint32Array(def.chunks.length);
-    this.alive = new Uint8Array(def.chunks.length).fill(1);
+  constructor(private scene: THREE.Scene, private seed: number, save: SaveData | null) {
+    for (const [key, ids] of save?.broken ?? []) this.destroyed.set(key, new Set(ids));
+    for (const [key, ids] of save?.props ?? []) this.down.set(key, new Set(ids));
   }
 
-  static async create(scene: THREE.Scene, def: WorldDef, onProgress: (v: number) => Promise<void>) {
-    const city = new City(def);
-    const geometry = panelGeometry();
-    const materials: Record<Surface, THREE.Material> = {
-      window: new THREE.MeshStandardMaterial({ map: windowWallTexture(), roughness: 0.85 }),
-      solid: new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.9 }),
-      slab: new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 1 }),
-      glass: new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.72, envMapIntensity: 2.2 }),
-    };
-    const surfaceOf = (c: ChunkDef): Surface => {
-      if (c.kind === ChunkKind.Glass) return 'glass';
-      if (c.kind === ChunkKind.Slab) return 'slab';
-      return def.buildings[c.building]!.style === 'torre' ? 'solid' : 'window';
-    };
-    for (const c of def.chunks) {
+  private propTemplate(type: PropType) {
+    let t = this.props.get(type);
+    if (!t) this.props.set(type, (t = propKit(type).template()));
+    return t;
+  }
+
+  private placements(def: BlockDef, level: 'near' | 'far'): Placement[] {
+    return def.chunks.map((c) => {
       const b = def.buildings[c.building]!;
-      const color = new THREE.Color(b.color);
-      if (c.kind === ChunkKind.Glass) color.set(0xffffff);
-      else if (c.kind === ChunkKind.Slab) {
-        color.set(c.level === b.levels - 1 ? (b.style === 'casa' ? 0xb5553f : 0x6d6f76) : 0x9a988f);
-      }
-      city.colors.push(color);
-    }
-
-    const blocks = new Map<number, ChunkDef[]>();
-    for (const c of def.chunks) {
-      const block = def.buildings[c.building]!.block;
-      (blocks.get(block) ?? blocks.set(block, []).get(block)!).push(c);
-    }
-    let done = 0;
-    const matrix = new THREE.Matrix4();
-    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
-    const none = new THREE.Quaternion();
-    for (const [block, chunks] of blocks) {
-      for (const surface of ['window', 'solid', 'slab', 'glass'] as const) {
-        const list = chunks.filter((c) => surfaceOf(c) === surface);
-        if (!list.length) continue;
-        const mesh = new THREE.InstancedMesh(geometry, materials[surface], list.length);
-        list.forEach((c, i) => {
-          // Gira os módulos laterais para a face principal apontar para fora.
-          const side = c.face >= 2;
-          matrix.compose(
-            new THREE.Vector3(c.x, c.y, c.z),
-            side ? turn : none,
-            new THREE.Vector3((side ? c.hz : c.hx) * 2, c.hy * 2, (side ? c.hx : c.hz) * 2),
-          );
-          mesh.setMatrixAt(i, matrix);
-          mesh.setColorAt(i, city.colors[c.id]!);
-          city.meshOf[c.id] = mesh;
-          city.indexOf[c.id] = i;
-        });
-        mesh.castShadow = surface !== 'glass';
-        mesh.receiveShadow = true;
-        const x = blockCenter(block % GRID);
-        const z = blockCenter(Math.floor(block / GRID));
-        mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, 18, z), 34);
-        scene.add(mesh);
-      }
-      await onProgress(++done / blocks.size);
-    }
-    for (const b of def.buildings) {
-      const box = new THREE.Box3();
-      for (let id = b.first; id < b.first + b.count; id++) {
-        const c = def.chunks[id]!;
-        box.expandByPoint(new THREE.Vector3(c.x - c.hx, c.y - c.hy, c.z - c.hz));
-        box.expandByPoint(new THREE.Vector3(c.x + c.hx, c.y + c.hy, c.z + c.hz));
-      }
-      city.bounds.push(box);
-    }
-    return city;
+      const m = moduleFor(def, b, c);
+      return {
+        t: m.lod[level], x: c.x, y: c.y, z: c.z, cos: Math.round(Math.cos(m.yaw)), sin: Math.round(Math.sin(m.yaw)),
+        stretch: m.stretch, color: b.color, seed: b.seed + c.id * 7.7,
+      };
+    });
   }
 
-  break(ids: number[]) {
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private buildings(block: Block, level: 'near' | 'far') {
+    if (!block.def.chunks.length) return null;
+    const { mesh, ranges } = merge(this.placements(block.def, level), this.material, block.center);
+    for (const id of this.destroyed.get(block.def.key) ?? []) hide(mesh, ranges[id]);
+    mesh.castShadow = level === 'near';
+    this.scene.add(mesh);
+    if (level === 'near') { block.near = mesh; block.nearRanges = ranges; }
+    else { block.far = mesh; block.farRanges = ranges; }
+    return mesh;
+  }
+
+  private load(i: number, j: number) {
+    const def = generateBlock(this.seed, i, j);
+    const center = new THREE.Vector3(blockCenter(i), 0, blockCenter(j));
+    const list: Placement[] = [{ t: groundKit(def).template(), x: center.x, y: 0, z: center.z, cos: 1, sin: 0, stretch: 1, color: 0xffffff, seed: 0 }];
+    for (const p of def.props) list.push({ t: this.propTemplate(p.type), x: p.x, y: 0, z: p.z, cos: Math.cos(p.yaw), sin: Math.sin(p.yaw), stretch: 1, color: 0xffffff, seed: 0 });
+    const ground = merge(list, this.material, center);
+    for (const index of this.down.get(def.key) ?? []) hide(ground.mesh, ground.ranges[index + 1]);
+    this.scene.add(ground.mesh);
+    const block: Block = {
+      def, center, ground: ground.mesh, groundRanges: ground.ranges, far: null, farRanges: [], near: null, nearRanges: [],
+      bounds: def.buildings.map((b) => {
+        const box = new THREE.Box3();
+        box.min.set(b.x - (b.nx * CELL) / 2 - 0.3, 0, b.z - (b.nz * CELL) / 2 - 0.3);
+        box.max.set(b.x + (b.nx * CELL) / 2 + 0.3, b.levels * 3 + 4.5, b.z + (b.nz * CELL) / 2 + 0.3);
+        return box;
+      }),
+    };
+    this.buildings(block, 'far');
+    this.blocks.set(def.key, block);
+  }
+
+  private drop(mesh: THREE.Mesh | null) {
+    if (!mesh) return;
+    this.scene.remove(mesh);
+    mesh.geometry.dispose();
+  }
+
+  private distanceTo(block: Block, focus: THREE.Vector3) {
+    return Math.max(Math.abs(focus.x - block.center.x), Math.abs(focus.z - block.center.z), focus.y - 25) - PITCH / 2;
+  }
+
+  /** Carrega o que falta (poucos por quadro), descarta o distante e ajusta o nível de detalhe. */
+  update(focus: THREE.Vector3, budget = 1) {
+    const pi = blockIndex(focus.x);
+    const pj = blockIndex(focus.z);
+    for (const [key, b] of this.blocks) {
+      if (Math.max(Math.abs(b.def.i - pi), Math.abs(b.def.j - pj)) <= this.radius + 1) continue;
+      this.drop(b.ground);
+      this.drop(b.near);
+      this.drop(b.far);
+      this.blocks.delete(key);
+    }
+    let pending = budget;
+    // Em anéis, para o que está perto aparecer primeiro.
+    for (let r = 0; r <= this.radius && pending > 0; r++) {
+      for (let a = -r; a <= r && pending > 0; a++) {
+        for (let b = -r; b <= r && pending > 0; b++) {
+          if (Math.max(Math.abs(a), Math.abs(b)) !== r || this.blocks.has(blockKey(pi + a, pj + b))) continue;
+          this.load(pi + a, pj + b);
+          pending--;
+        }
+      }
+    }
+    let wanted: Block | null = null;
+    let closest = this.detail;
+    for (const b of this.blocks.values()) {
+      const d = this.distanceTo(b, focus);
+      if (b.near && d > this.detail + 30) {
+        this.drop(b.near);
+        b.near = null;
+      }
+      if (!b.near && b.def.chunks.length && d < closest) {
+        closest = d;
+        wanted = b;
+      }
+      const near = b.near !== null && d < this.detail + 15;
+      if (b.near) b.near.visible = near;
+      if (b.far) b.far.visible = !near;
+      // Só o que está perto entra no mapa de sombras.
+      b.ground.castShadow = d < 35;
+      if (b.near) b.near.castShadow = d < 45;
+    }
+    if (wanted && budget > 0) this.buildings(wanted, 'near');
+  }
+
+  /** Monta tudo de uma vez, na tela de carregamento. */
+  async prime(focus: THREE.Vector3, onProgress: (v: number) => Promise<void>) {
+    const total = (this.radius * 2 + 1) ** 2;
+    let done = this.blocks.size;
+    while (done < total) {
+      this.update(focus, 6);
+      done = this.blocks.size;
+      await onProgress(Math.min(1, done / total));
+    }
+    for (let i = 0; i < 12; i++) this.update(focus, 1);
+  }
+
+  break(key: number, ids: number[]) {
+    let set = this.destroyed.get(key);
+    if (!set) this.destroyed.set(key, (set = new Set()));
+    const block = this.blocks.get(key);
     for (const id of ids) {
-      const mesh = this.meshOf[id];
-      if (!mesh || !this.alive[id]) continue;
-      this.alive[id] = 0;
-      mesh.setMatrixAt(this.indexOf[id]!, zero);
-      this.dirty.add(mesh);
+      set.add(id);
+      hide(block?.near ?? null, block?.nearRanges[id]);
+      hide(block?.far ?? null, block?.farRanges[id]);
     }
   }
 
-  flush() {
-    for (const mesh of this.dirty) mesh.instanceMatrix.needsUpdate = true;
-    this.dirty.clear();
+  propDown(key: number, index: number) {
+    let set = this.down.get(key);
+    if (!set) this.down.set(key, (set = new Set()));
+    set.add(index);
+    const block = this.blocks.get(key);
+    if (block) hide(block.ground, block.groundRanges[index + 1]);
   }
 
   /** Distância até o primeiro módulo de pé no raio (usado pela câmera). */
@@ -125,20 +314,23 @@ export class City {
     let best = max;
     const hit = new THREE.Vector3();
     const box = new THREE.Box3();
-    this.def.buildings.forEach((b, i) => {
-      const bounds = this.bounds[i]!;
-      if (!bounds.containsPoint(ray.origin)) {
-        if (!ray.intersectBox(bounds, hit) || hit.distanceTo(ray.origin) > best) return;
-      }
-      for (let id = b.first; id < b.first + b.count; id++) {
-        if (!this.alive[id]) continue;
-        const c = this.def.chunks[id]!;
-        box.min.set(c.x - c.hx - 0.2, c.y - c.hy - 0.2, c.z - c.hz - 0.2);
-        box.max.set(c.x + c.hx + 0.2, c.y + c.hy + 0.2, c.z + c.hz + 0.2);
-        if (box.containsPoint(ray.origin) || !ray.intersectBox(box, hit)) continue;
-        best = Math.min(best, hit.distanceTo(ray.origin));
-      }
-    });
+    const reach = max + BLOCK;
+    for (const block of this.blocks.values()) {
+      if (Math.abs(block.center.x - ray.origin.x) > reach || Math.abs(block.center.z - ray.origin.z) > reach) continue;
+      const gone = this.destroyed.get(block.def.key);
+      block.def.buildings.forEach((b, n) => {
+        const bounds = block.bounds[n]!;
+        if (!bounds.containsPoint(ray.origin) && (!ray.intersectBox(bounds, hit) || hit.distanceTo(ray.origin) > best)) return;
+        for (let id = b.first; id < b.first + b.count; id++) {
+          if (gone?.has(id)) continue;
+          const c = block.def.chunks[id]!;
+          box.min.set(c.x - c.hx - 0.2, c.y - c.hy - 0.2, c.z - c.hz - 0.2);
+          box.max.set(c.x + c.hx + 0.2, c.y + c.hy + 0.2, c.z + c.hz + 0.2);
+          if (box.containsPoint(ray.origin) || !ray.intersectBox(box, hit)) continue;
+          best = Math.min(best, hit.distanceTo(ray.origin));
+        }
+      });
+    }
     return best;
   }
 }

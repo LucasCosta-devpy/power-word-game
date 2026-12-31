@@ -1,87 +1,100 @@
+/** Céu com nuvens, sol, neblina e o chão que se estende até o horizonte. */
 import * as THREE from 'three';
-import { CITY_HALF, ROAD } from '../shared/constants';
-import { createRng } from '../shared/rng';
-import { groundTexture } from './textures';
+import { THEMES } from '../shared/themes';
+import { themeAt } from '../shared/worldgen';
 
-const SUN = new THREE.Vector3(0.45, 0.75, 0.35).normalize();
+const SUN = new THREE.Vector3(0.48, 0.62, 0.42).normalize();
+const HORIZON = 0xbcd3ea;
 
-function skyDome() {
-  return new THREE.Mesh(
-    new THREE.SphereGeometry(900, 24, 16),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: { sun: { value: SUN } },
-      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: `
-        uniform vec3 sun; varying vec3 d;
-        void main(){
-          float h = clamp(d.y, 0.0, 1.0);
-          vec3 c = mix(vec3(0.72,0.82,0.92), vec3(0.16,0.38,0.76), pow(h, 0.55));
-          float s = max(dot(d, sun), 0.0);
-          c += vec3(1.0,0.82,0.55) * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.18);
-          gl_FragColor = vec4(c, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    }),
-  );
+function skyMaterial(time: { value: number }) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, time },
+    vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `
+      uniform vec3 sun; uniform vec3 horizon; uniform float time; varying vec3 d;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
+      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * n(p); p = p * 2.03 + 17.0; a *= 0.5; } return v; }
+      void main(){
+        vec3 v = normalize(d);
+        float up = clamp(v.y, 0.0, 1.0);
+        vec3 c = mix(horizon, vec3(0.09, 0.27, 0.66), pow(up, 0.6));
+        float s = max(dot(v, sun), 0.0);
+        c += vec3(1.0, 0.8, 0.52) * (pow(s, 900.0) * 4.0 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.12);
+        if (v.y > 0.0) {
+          vec2 p = v.xz / (v.y + 0.12) * 1.3 + vec2(time * 0.008, time * 0.003);
+          float shape = fbm(p);
+          float cover = smoothstep(0.5, 0.74, shape) * smoothstep(0.0, 0.16, v.y);
+          float light = fbm(p + sun.xz * 0.18);
+          vec3 cloud = mix(vec3(1.0, 0.98, 0.95), vec3(0.6, 0.68, 0.82), smoothstep(0.45, 0.85, light));
+          c = mix(c, cloud, cover * 0.92);
+        }
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 export class Environment {
-  readonly sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+  readonly sun = new THREE.DirectionalLight(0xffecc9, 2.7);
+  private sky: THREE.Mesh;
+  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  private fog = new THREE.Fog(HORIZON, 110, 220);
+  private time = { value: 0 };
+  private tone = new THREE.Color();
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
-    const sky = skyDome();
-    sky.frustumCulled = false;
-    scene.add(sky);
-    // Mapa de ambiente tirado do próprio céu, para reflexos simples nos vidros.
+    const geometry = new THREE.SphereGeometry(700, 32, 20);
+    this.sky = new THREE.Mesh(geometry, skyMaterial(this.time));
+    this.sky.frustumCulled = false;
+    this.sky.renderOrder = -1;
+    scene.add(this.sky);
+
+    // Mapa de ambiente tirado do próprio céu, para reflexos nos vidros e na pintura.
     const envScene = new THREE.Scene();
-    envScene.add(skyDome());
+    envScene.add(new THREE.Mesh(geometry, skyMaterial(this.time)));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(600, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x6b6f5e }));
+    floor.position.y = -20;
+    envScene.add(floor);
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(envScene, 0, 1, 1000).texture;
-    scene.environmentIntensity = 0.35;
+    scene.environment = pmrem.fromScene(envScene, 0, 1, 900).texture;
+    scene.environmentIntensity = 0.45;
     pmrem.dispose();
 
-    scene.fog = new THREE.Fog(0xb4cbe3, 140, 520);
-    scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b6253, 1.1));
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.04;
+    scene.fog = this.fog;
+    scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x8a7a63, 1.05));
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.05;
     const cam = this.sun.shadow.camera;
-    cam.left = cam.bottom = -75;
-    cam.right = cam.top = 75;
+    cam.left = cam.bottom = -60;
+    cam.right = cam.top = 60;
     cam.near = 1;
-    cam.far = 400;
+    cam.far = 420;
     scene.add(this.sun, this.sun.target);
 
-    const size = CITY_HALF * 2 + ROAD;
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size),
-      new THREE.MeshStandardMaterial({ map: groundTexture(Math.min(4096, renderer.capabilities.maxTextureSize)), roughness: 0.95 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
-    const outskirts = new THREE.Mesh(new THREE.PlaneGeometry(2200, 2200), new THREE.MeshStandardMaterial({ color: 0x6f9a5b, roughness: 1 }));
-    outskirts.rotation.x = -Math.PI / 2;
-    outskirts.position.y = -0.15;
-    scene.add(outskirts);
-
-    // Morros no horizonte, além do limite jogável.
-    const rng = createRng(11);
-    const hills = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7), new THREE.MeshStandardMaterial({ color: 0x5c8062, flatShading: true }), 60);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < 60; i++) {
-      const a = (i / 60) * Math.PI * 2 + rng.range(-0.05, 0.05);
-      const r = rng.range(330, 460);
-      const h = rng.range(30, 90);
-      m.makeScale(rng.range(50, 110), h, rng.range(50, 110)).setPosition(Math.cos(a) * r, h / 2 - 2, Math.sin(a) * r);
-      hills.setMatrixAt(i, m);
-    }
-    scene.add(hills);
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ color: THEMES[0]!.ground, roughness: 1 }));
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.position.y = -0.4;
+    scene.add(this.ground);
   }
 
-  follow(target: THREE.Vector3) {
+  /** A neblina esconde a borda do mundo carregado. */
+  setRange(metres: number, dt = 1) {
+    const far = this.fog.far + (metres - this.fog.far) * Math.min(1, dt * 1.5);
+    this.fog.near = far * 0.5;
+    this.fog.far = far;
+  }
+
+  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, dt: number) {
+    this.time.value = time;
+    this.sky.position.copy(camera);
+    this.ground.position.set(target.x, -0.4, target.z);
+    this.tone.set(THEMES[themeAt(target.x, target.z)]!.ground);
+    this.ground.material.color.lerp(this.tone, Math.min(1, dt * 1.5));
     // Encaixa a sombra em uma grade para não tremer ao andar.
     const x = Math.round(target.x / 2) * 2;
     const z = Math.round(target.z / 2) * 2;

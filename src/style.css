@@ -46,7 +46,7 @@ kbd {
 @keyframes damage { from { opacity: 1; } to { opacity: 0; } }
 .bubble {
   position: absolute; left: 0; top: 0; white-space: nowrap; background: #fff; color: var(--ink);
-  font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 10px; text-shadow: none;
+  font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 10px; text-shadow: none; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .screen {
@@ -73,3 +73,15 @@ label { display: flex; align-items: center; justify-content: space-between; gap:
 #loading-fill { height: 100%; width: 0; background: var(--teal); transition: width 0.15s; }
 dl { display: grid; grid-template-columns: auto auto; gap: 7px 18px; font-size: 14px; }
 dt { text-align: right; }
+
+#where { position: absolute; right: 20px; top: 18px; text-align: right; }
+#where b { display: block; font-size: 18px; font-style: italic; }
+#where span { font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--teal); font-weight: 700; }
+#compass { position: absolute; right: 20px; top: 68px; display: grid; gap: 4px; justify-items: end; font-size: 11px; }
+#compass > div { display: flex; align-items: center; gap: 8px; background: var(--panel); border-radius: 12px; padding: 3px 10px; }
+#compass i { display: inline-block; font-style: normal; color: var(--orange); }
+#compass b { min-width: 46px; text-align: right; }
+#banner { position: absolute; left: 50%; top: 17%; transform: translate(-50%, 8px); text-align: center; opacity: 0; transition: opacity 0.6s, transform 0.6s; white-space: nowrap; }
+#banner.on { opacity: 1; transform: translate(-50%, 0); }
+#banner b { display: block; font-size: clamp(28px, 4.5vw, 52px); font-weight: 900; font-style: italic; text-shadow: 3px 3px 0 var(--orange); }
+#banner span { font-size: 13px; letter-spacing: 0.45em; text-transform: uppercase; font-weight: 700; }

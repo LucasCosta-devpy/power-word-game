@@ -1,5 +1,8 @@
 /** HUD em DOM: barras, poderes, dicas, balões de fala e medidor de desempenho. */
+import { blockIndex } from '../shared/constants';
 import { H, Hint, PlayerMode } from '../shared/protocol';
+import { THEMES } from '../shared/themes';
+import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -19,6 +22,8 @@ export class Hud {
   private nextBubble = 0;
   private toastTimer = 0;
   private lastHealth = 100;
+  private place = '';
+  private bannerTimer = 0;
 
   constructor() {
     const layer = $('bubbles');
@@ -55,9 +60,15 @@ export class Hud {
 
   updateBubbles(time: number, project: (ped: number, out: { x: number; y: number }) => boolean) {
     const out = { x: 0, y: 0 };
+    const placed: { x: number; y: number }[] = [];
     for (const b of this.bubbles) {
       const visible = b.until > time && project(b.ped, out);
       b.el.hidden = !visible;
+      // Balões no mesmo lugar sobem para não se cobrirem.
+      if (visible) {
+        for (let n = 0; n < 4 && placed.some((p) => Math.abs(p.x - out.x) < 170 && Math.abs(p.y - out.y) < 28); n++) out.y -= 30;
+        placed.push({ ...out });
+      }
       if (visible) b.el.style.transform = `translate(${out.x}px, ${out.y}px) translate(-50%, -100%)`;
     }
   }
@@ -84,6 +95,33 @@ export class Hud {
     const charge = s[H.charge]!;
     this.charge.hidden = charge <= 0;
     this.chargeFill.style.width = `${charge * 100}%`;
+  }
+
+  /** Onde o herói está e para que lado ficam as cidades mais próximas. */
+  updateWorld(x: number, z: number, yaw: number) {
+    const theme = THEMES[themeAt(x, z)]!;
+    const city = isCity(blockIndex(x), blockIndex(z));
+    const place = `${theme.country}|${city ? theme.city : 'Interior'}`;
+    if (place !== this.place) {
+      this.place = place;
+      $('place-country').textContent = theme.country;
+      $('place-city').textContent = city ? theme.city : 'Interior';
+      const banner = $('banner');
+      banner.querySelector('b')!.textContent = city ? theme.city : theme.country;
+      banner.querySelector('span')!.textContent = city ? theme.country : 'Estrada';
+      banner.classList.add('on');
+      clearTimeout(this.bannerTimer);
+      this.bannerTimer = window.setTimeout(() => banner.classList.remove('on'), 3400);
+    }
+    const rows = $('compass').children;
+    nearbyCities(x, z).filter((c) => c.distance > 220).slice(0, rows.length).forEach((c, i) => {
+      const row = rows[i] as HTMLElement;
+      const to = THEMES[c.theme]!;
+      const angle = yaw - Math.atan2(c.x - x, c.z - z);
+      row.querySelector<HTMLElement>('i')!.style.transform = `rotate(${angle}rad)`;
+      row.querySelector('span')!.textContent = `${to.city}, ${to.country}`;
+      row.querySelector('b')!.textContent = c.distance > 950 ? `${(c.distance / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(c.distance / 10) * 10} m`;
+    });
   }
 
   updatePerf(info: PerfInfo) {

@@ -1,7 +1,6 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { SimEvent } from '../shared/protocol';
 import type { Rng } from '../shared/rng';
-import type { WorldDef } from '../shared/worldgen';
 
 export type Rapier = typeof RAPIER;
 
@@ -27,7 +26,6 @@ export interface Entity { type: EntityType; i: number }
 export interface SimContext {
   R: Rapier;
   world: RAPIER.World;
-  def: WorldDef;
   rng: Rng;
   registry: Map<number, Entity>;
   events: SimEvent[];

@@ -1,4 +1,4 @@
-import { DEBRIS_MAX } from './constants';
+import { DEBRIS_MAX, MAX_ANIMALS, MAX_CARS, MAX_FALLEN, MAX_PEDS } from './constants';
 import type { Vec3 } from './math';
 
 /** Entrada do jogador. Campos *Pressed/*Released são bordas, consumidas em um passo. */
@@ -28,17 +28,20 @@ export const emptyInput = (): InputState => ({
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse';
+export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
-  | { t: 'broken'; ids: number[] }
+  | { t: 'broken'; block: number; ids: number[] }
+  | { t: 'propDown'; block: number; index: number }
   | { t: 'fx'; kind: FxKind; x: number; y: number; z: number; s: number }
-  | { t: 'say'; ped: number; text: string }
+  | { t: 'sound'; kind: SoundKind; x: number; y: number; z: number }
+  | { t: 'say'; ped: number; text: string; voice: number }
   | { t: 'dent'; car: number; lx: number; ly: number; lz: number; amount: number }
-  | { t: 'burnt'; car: number }
   | { t: 'toast'; text: string };
 
 export const enum PlayerMode { Ground = 0, Air = 1, Flying = 2, Slam = 3 }
-export const enum PedState { Walk = 0, Chat = 1, Flee = 2, Cower = 3, Watch = 4, Down = 5 }
+export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor }
+export const enum AnimalState { Idle, Walk, Flee, Fly }
 export const enum Hint { None = 0, Grab = 1, Throw = 2 }
 
 /** Layout do snapshot: um único Float32Array reaproveitado entre worker e tela. */
@@ -46,32 +49,45 @@ export const H = {
   simMs: 0, px: 1, py: 2, pz: 3, vx: 4, vy: 5, vz: 6, yaw: 7, mode: 8, health: 9, energy: 10,
   holding: 11, charge: 12, punch: 13, hint: 14, debris: 15, step: 16, size: 17,
 } as const;
-export const CAR_STRIDE = 9; // x y z qx qy qz qw vida explodido
-export const PED_STRIDE = 5; // x y z yaw estado
-export const PROP_STRIDE = 8; // caído x y z qx qy qz qw
-export const DEBRIS_STRIDE = 11; // chunk x y z qx qy qz qw hx hy hz
 
-export function snapshotLayout(cars: number, peds: number, props: number) {
-  const carsAt = H.size;
-  const pedsAt = carsAt + cars * CAR_STRIDE;
-  const propsAt = pedsAt + peds * PED_STRIDE;
-  const debrisAt = propsAt + props * PROP_STRIDE;
-  return { carsAt, pedsAt, propsAt, debrisAt, length: debrisAt + DEBRIS_MAX * DEBRIS_STRIDE };
-}
+/** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
+export const CAR_STRIDE = 14;
+/** [uid, x y z, rumo, estado] */
+export const PED_STRIDE = 6;
+/** [uid, espécie, x y z, rumo, estado] */
+export const ANIMAL_STRIDE = 7;
+/** [tipo (-1 = vazio), x y z, qx qy qz qw] */
+export const FALLEN_STRIDE = 8;
+/** [cor (-1 = vazio), x y z, qx qy qz qw, hx hy hz] */
+export const DEBRIS_STRIDE = 11;
 
-export const SAVE_VERSION = 1;
+export const CARS_AT = H.size;
+export const PEDS_AT = CARS_AT + MAX_CARS * CAR_STRIDE;
+export const ANIMALS_AT = PEDS_AT + MAX_PEDS * PED_STRIDE;
+export const FALLEN_AT = ANIMALS_AT + MAX_ANIMALS * ANIMAL_STRIDE;
+export const DEBRIS_AT = FALLEN_AT + MAX_FALLEN * FALLEN_STRIDE;
+export const SNAPSHOT_LENGTH = DEBRIS_AT + DEBRIS_MAX * DEBRIS_STRIDE;
+
+export const SAVE_VERSION = 2;
+
+export interface SavedCar { type: number; color: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; health: number; exploded: boolean }
 
 export interface SaveData {
   version: number;
   seed: number;
   savedAt: number;
   player: { x: number; y: number; z: number; health: number; flying: boolean };
-  broken: number[];
-  cars: { i: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; health: number; exploded: boolean }[];
-  props: number[];
+  /** [quarteirão, módulos destruídos] */
+  broken: [number, number[]][];
+  /** [quarteirão, objetos derrubados] */
+  props: [number, number[]][];
+  /** Carros que o jogador tirou do lugar. */
+  cars: SavedCar[];
+  /** Vagas cujos carros já foram retirados. */
+  taken: number[];
   craters: { x: number; z: number; s: number }[];
-  /** Escombros: [módulo, posição (3), rotação (4), meias-medidas (3)]. */
-  rubble?: number[][];
+  /** [cor, posição (3), rotação (4), meias-medidas (3)] */
+  rubble: number[][];
 }
 
 export type ToWorker =

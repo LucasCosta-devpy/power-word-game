@@ -1,7 +1,7 @@
 /** Executa a simulação em passo fixo, independente da taxa de quadros da tela. */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { DT } from '../shared/constants';
-import type { FromWorker, ToWorker } from '../shared/protocol';
+import { SNAPSHOT_LENGTH, type FromWorker, type ToWorker } from '../shared/protocol';
 import { Simulation } from '../sim/simulation';
 
 const scope = self as unknown as {
@@ -18,8 +18,7 @@ const pool: ArrayBuffer[] = [];
 
 function publish() {
   if (!sim) return;
-  const bytes = sim.layout.length * 4;
-  const buffer = pool.pop() ?? new ArrayBuffer(bytes);
+  const buffer = pool.pop() ?? new ArrayBuffer(SNAPSHOT_LENGTH * 4);
   sim.writeSnapshot(new Float32Array(buffer));
   scope.postMessage({ t: 'snapshot', buffer, events: sim.takeEvents() }, [buffer]);
 }
@@ -67,7 +66,7 @@ scope.onmessage = async (e) => {
         if (import.meta.env.DEV) sim?.player.teleport(msg.teleport);
         break;
       case 'buffer':
-        if (pool.length < 4 && sim && msg.buffer.byteLength === sim.layout.length * 4) pool.push(msg.buffer);
+        if (pool.length < 4 && msg.buffer.byteLength === SNAPSHOT_LENGTH * 4) pool.push(msg.buffer);
         break;
     }
   } catch (error) {
