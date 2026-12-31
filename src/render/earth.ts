@@ -147,30 +147,54 @@ export function earthTexture(width = 2048): THREE.CanvasTexture {
   return texture;
 }
 
-/** Camada de nuvens em redemoinhos, com transparência. */
-export function cloudTexture(width = 1024): THREE.CanvasTexture {
+/** Ruído suave em três dimensões: calculado na esfera, não tem emenda nem pinça nos polos. */
+function noise3(x: number, y: number, z: number) {
+  const [ix, iy, iz] = [Math.floor(x), Math.floor(y), Math.floor(z)];
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const [fx, fy, fz] = [smooth(x - ix), smooth(y - iy), smooth(z - iz)];
+  const at = (a: number, b: number, c: number) => {
+    let h = Math.imul(ix + a, 374761393) ^ Math.imul(iy + b, 668265263) ^ Math.imul(iz + c, 1274126177);
+    h = Math.imul(h ^ (h >>> 13), 1103515245);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const mix = (p: number, q: number, t: number) => p + (q - p) * t;
+  return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), fx), mix(at(0, 1, 0), at(1, 1, 0), fx), fy), mix(mix(at(0, 0, 1), at(1, 0, 1), fx), mix(at(0, 1, 1), at(1, 1, 1), fx), fy), fz);
+}
+
+const fbm = (x: number, y: number, z: number, octaves: number) => {
+  let value = 0;
+  let amplitude = 0.5;
+  for (let i = 0; i < octaves; i++) {
+    value += amplitude * noise3(x, y, z);
+    [x, y, z] = [x * 2.1 + 11.3, y * 2.1 + 5.7, z * 2.1 + 2.9];
+    amplitude *= 0.5;
+  }
+  return value;
+};
+
+/** Camada de nuvens: massas e redemoinhos, com transparência. */
+export function cloudTexture(width = 768): THREE.CanvasTexture {
+  const height = width / 2;
   const canvas = document.createElement('canvas');
   canvas.width = width;
-  canvas.height = width / 2;
+  canvas.height = height;
   const g = canvas.getContext('2d')!;
-  const rng = createRng(99);
-  for (let n = 0; n < 150; n++) {
-    let px = rng.next() * width;
-    let py = rng.range(0.08, 0.92) * canvas.height;
-    let angle = rng.range(-0.4, 0.4);
-    const turn = rng.range(-0.12, 0.12);
-    for (let i = 0; i < 26; i++) {
-      angle += turn;
-      px += Math.cos(angle) * 6;
-      py += Math.sin(angle) * 3;
-      const r = rng.range(5, 17) * (1 - i / 34);
-      const paint = g.createRadialGradient(px, py, 0, px, py, r);
-      paint.addColorStop(0, 'rgba(255,255,255,0.2)');
-      paint.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = paint;
-      g.fillRect(px - r, py - r, r * 2, r * 2);
+  const image = g.createImageData(width, height);
+  for (let j = 0; j < height; j++) {
+    const lat = (0.5 - (j + 0.5) / height) * Math.PI;
+    for (let i = 0; i < width; i++) {
+      const lon = (i / width) * Math.PI * 2;
+      const [x, y, z] = [Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon)];
+      // Distorcer as coordenadas enrola o ruído em espirais; em latitude, faixas.
+      const warp = fbm(x * 2.2, y * 2.2, z * 2.2, 3) * 2.6;
+      const v = fbm(x * 3.1 + warp, y * 6.5 + warp * 0.6, z * 3.1 - warp, 5);
+      const cover = Math.max(0, Math.min(1, (v - 0.47) * 4.2));
+      const o = (j * width + i) * 4;
+      image.data[o] = image.data[o + 1] = image.data[o + 2] = 255;
+      image.data[o + 3] = cover * cover * (3 - 2 * cover) * 215;
     }
   }
+  g.putImageData(image, 0, 0);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;

@@ -1,7 +1,10 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  // Os testes simulam o jogo inteiro; alguns rodam minutos de partida.
+  test: { testTimeout: 30_000 },
   worker: { format: 'es' },
   build: {
     target: 'es2022',

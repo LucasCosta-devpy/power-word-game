@@ -1,5 +1,6 @@
 /** Salvamento em IndexedDB, com versão do formato. */
 import { SAVE_VERSION, type SaveData } from '../shared/protocol';
+import { SPAWN } from '../shared/worldgen';
 
 const DB = 'superpower-open-world';
 const STORE = 'saves';
@@ -10,7 +11,12 @@ export function parseSave(raw: unknown): SaveData | null {
   if (!raw || typeof raw !== 'object') return null;
   let s = raw as Partial<SaveData>;
   // A versão 2 não tinha relógio, fama nem lembranças dos moradores.
-  if (s.version === 2) s = { ...s, version: SAVE_VERSION, hour: 9, fame: 0, memories: [] };
+  if (s.version === 2) s = { ...s, version: 3, hour: 9, fame: 0, memories: [] };
+  // Na versão 4 as cidades foram redesenhadas: o estrago, os carros e os
+  // moradores antigos não existem mais. Ficam a hora, a fama e o avatar.
+  if (s.version === 3 && s.player) {
+    s = { ...s, version: SAVE_VERSION, broken: [], props: [], cars: [], taken: [], craters: [], rubble: [], memories: [], player: { ...s.player, x: SPAWN.x, y: SPAWN.y, z: SPAWN.z, flying: false } };
+  }
   if (s.version !== SAVE_VERSION) return null;
   if (!Number.isFinite(s.hour) || !Number.isFinite(s.fame) || !Array.isArray(s.memories)) return null;
   if (typeof s.seed !== 'number' || !s.player) return null;

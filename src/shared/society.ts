@@ -6,7 +6,9 @@
 import { CITY_RADIUS, MACRO, blockKey } from './constants';
 import { createRng, type Rng } from './rng';
 import { THEMES } from './themes';
-import { themeOf } from './worldgen';
+import { PLACES, isCity, themeOf } from './worldgen';
+
+export { PLACES };
 
 /** Gênero do modelo: 0 = feminino, 1 = masculino. */
 export type Gender = 0 | 1;
@@ -98,24 +100,22 @@ const PETS = ['Paçoca', 'Thor', 'Mel', 'Bidu', 'Luna', 'Pipoca', 'Nina', 'Faís
 
 const ADULT = 18;
 
-/** Praça, parque, escola e hospital, em coordenadas locais da cidade. */
-export const PLACES = { square: { i: 0, j: 0 }, park: { i: -2, j: 1 }, school: { i: -2, j: -2 }, hospital: { i: 2, j: -1 } };
-
-const districtSpots = () => {
+/** Onde se mora e onde se trabalha: cada cidade tem o seu contorno. */
+const districtSpots = (mx: number, mz: number) => {
   const home: Spot[] = [];
   const work: Spot[] = [];
   for (let i = -CITY_RADIUS; i <= CITY_RADIUS; i++) {
     for (let j = -CITY_RADIUS; j <= CITY_RADIUS; j++) {
-      const ring = Math.max(Math.abs(i), Math.abs(j));
+      if (!isCity(mx * MACRO + i, mz * MACRO + j)) continue;
       // Praça, parque, escola e hospital não são lugar de moradia nem escritório.
       if (Object.values(PLACES).some((p) => p.i === i && p.j === j)) continue;
-      if (ring >= 2) home.push({ i, j });
-      if (ring >= 1 && ring <= 3) work.push({ i, j });
+      const d = Math.hypot(i, j);
+      if (d >= 2.5) home.push({ i, j });
+      if (d >= 1 && d <= 5.2) work.push({ i, j });
     }
   }
   return { home, work };
 };
-const SPOTS = districtSpots();
 const POPULATION = 1100;
 
 export const personId = (mx: number, mz: number, index: number) => ((mx + 32) * 64 + (mz + 32)) * 2048 + index;
@@ -127,6 +127,7 @@ export const cityOfPerson = (id: number) => {
 function generate(seed: number, mx: number, mz: number): City {
   const rng = createRng((seed ^ Math.imul((mx + 512) * 1024 + mz + 512, 0x85ebca6b)) >>> 0);
   const theme = themeOf(mx * MACRO, mz * MACRO);
+  const SPOTS = districtSpots(mx, mz);
   const names = NAMES[theme]!;
   const people: Person[] = [];
   const at = (s: Spot): Spot => ({ i: mx * MACRO + s.i, j: mz * MACRO + s.j });

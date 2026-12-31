@@ -111,7 +111,7 @@ export class People {
     return this.look(s[at + 6]!).scale * (s[at + 5] === PedState.Sit ? 1.75 : 2.1);
   }
 
-  update(s: Float32Array, camera: THREE.Vector3, time: number, dt: number) {
+  update(s: Float32Array, camera: THREE.Vector3, time: number, dt: number, forward: THREE.Vector3) {
     const k = this.k;
     for (const batch of Object.values(k)) batch.begin();
     const rig = this.rig;
@@ -123,7 +123,10 @@ export class People {
       const x = s[at + 1]!;
       const z = s[at + 3]!;
       const g = walkCycle(this.gaits[i]!, uid, x, z, dt, 2.9);
-      if ((x - camera.x) ** 2 + (z - camera.z) ** 2 > 130 ** 2) continue;
+      // Longe demais ou atrás da câmera: não desenha.
+      const [dx, dz] = [x - camera.x, z - camera.z];
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 90 ** 2 || (d2 > 144 && dx * forward.x + dz * forward.z < -0.25 * Math.sqrt(d2))) continue;
       const look = this.look(s[at + 6]!);
       const yaw = s[at + 4]!;
       const state = s[at + 5]! as PedState;

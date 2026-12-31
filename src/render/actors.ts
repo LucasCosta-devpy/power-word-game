@@ -240,9 +240,9 @@ export class Actors {
     return out.set(s[at + 1]!, this.people.height(i, s), s[at + 3]!);
   }
 
-  update(snapshot: Float32Array, camera: THREE.Vector3, time: number, dt: number) {
+  update(snapshot: Float32Array, camera: THREE.Vector3, time: number, dt: number, forward: THREE.Vector3) {
     this.updateCars(snapshot);
-    this.people.update(snapshot, camera, time, dt);
+    this.people.update(snapshot, camera, time, dt, forward);
     this.updateAnimals(snapshot, camera, time, dt);
     this.updateFallen(snapshot);
     this.updateDebris(snapshot);

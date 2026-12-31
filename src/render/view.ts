@@ -1,6 +1,6 @@
 /** Junta cena, câmera e atores. Só lê snapshots; nenhuma regra de jogo mora aqui. */
 import * as THREE from 'three';
-import { CLOUD_ALT, MAX_SHOTS, PITCH, PLAYER_FEET } from '../shared/constants';
+import { MAX_SHOTS, PITCH, PLAYER_FEET } from '../shared/constants';
 import { H, PlayerMode, SHOTS_AT, SHOT_STRIDE, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
 import { SPAWN } from '../shared/worldgen';
 import { Actors } from './actors';
@@ -8,24 +8,26 @@ import { City } from './city';
 import { Effects } from './effects';
 import { Environment } from './environment';
 import { Hero } from './hero';
+import { Horizon } from './horizon';
 import { shared } from './kit';
 import { ThreatViews } from './threats';
 import { Orbit } from './orbit';
 
 export type Quality = 'low' | 'medium' | 'high';
 export const QUALITY = {
-  low: { pixelRatio: 0.8, shadows: 0, particles: 900, radius: 3, detail: 45 },
-  medium: { pixelRatio: 1, shadows: 2048, particles: 2000, radius: 4, detail: 70 },
-  high: { pixelRatio: 1.5, shadows: 4096, particles: 3200, radius: 6, detail: 100 },
+  low: { pixelRatio: 0.8, shadows: 0, particles: 900, radius: 3, detail: 45, horizon: 18 },
+  medium: { pixelRatio: 1, shadows: 2048, particles: 2000, radius: 3, detail: 52, horizon: 28 },
+  high: { pixelRatio: 1.5, shadows: 4096, particles: 3200, radius: 5, detail: 90, horizon: 38 },
 } as const;
 
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.5, 900);
+  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.5, 1500);
   private environment: Environment;
   private effects: Effects;
   private city!: City;
+  private horizon!: Horizon;
   private actors!: Actors;
   private hero: Hero;
   private playerPos = new THREE.Vector3();
@@ -81,6 +83,7 @@ export class GameView {
   static async create(canvas: HTMLCanvasElement, seed: number, save: SaveData | null, quality: Quality, onProgress: (v: number) => Promise<void>) {
     const view = new GameView(canvas);
     view.city = new City(view.scene, seed, save);
+    view.horizon = new Horizon(view.scene, seed, view.city);
     view.actors = new Actors(view.scene, seed);
     view.setQuality(quality);
     const start = save?.player ?? SPAWN;
@@ -107,7 +110,9 @@ export class GameView {
     this.effects.setLimit(config.particles);
     this.city.radius = this.baseRadius = config.radius;
     this.city.detail = config.detail;
-    this.environment.setRange(config.radius * PITCH + 30);
+    this.horizon.radius = config.horizon;
+    this.horizon.refresh();
+    this.environment.setRange(config.horizon * PITCH);
     this.resize();
   }
 
@@ -147,11 +152,6 @@ export class GameView {
     return p.z < 1;
   }
 
-  /** Quanto a tela deve embranquecer ao atravessar as nuvens. */
-  get cloudCover() {
-    return Math.max(0, 1 - Math.abs(this.camera.position.y - CLOUD_ALT) / 24) * 0.9;
-  }
-
   /** Voo pelo espaço; devolve o destino quando o herói mergulha de volta. */
   renderOrbit(input: InputState | null, time: number, dt: number) {
     const landing = this.orbit.update(dt, input, time);
@@ -162,6 +162,7 @@ export class GameView {
   /** Carrega com folga os arredores do destino, atrás da tela branca. */
   preload(x: number, z: number) {
     this.city.update(this.focus.set(x, 1, z), 8);
+    this.horizon.update(this.focus, 1);
   }
 
   private updateShots(s: Float32Array) {
@@ -223,19 +224,21 @@ export class GameView {
         this.effects.trail(this.playerPos.x - this.velocity.x * back, this.playerPos.y - this.velocity.y * back, this.playerPos.z - this.velocity.z * back, color, turbo ? 0.4 : 0.22);
       }
     }
-    // Do alto enxerga-se mais longe.
-    this.city.radius = this.baseRadius + Math.max(0, Math.min(2, Math.floor((this.playerPos.y - 8) / 14)));
-    this.environment.setRange(this.city.radius * PITCH + 30, dt);
+    // Do alto enxerga-se mais quarteirões detalhados e a névoa recua.
+    this.city.radius = this.baseRadius + Math.max(0, Math.min(1, Math.floor((this.playerPos.y - 8) / 30)));
+    const reach = this.horizon.radius * PITCH;
+    this.environment.setRange(reach + Math.min(2200, Math.max(0, this.playerPos.y - 40) * 6), dt);
     this.city.update(this.playerPos, speed > 90 ? 4 : speed > 30 ? 2 : 1);
+    this.horizon.update(this.playerPos, dt);
     this.updateBeams(s, time);
     this.updateShots(s);
     this.threats.update(s, time, dt);
-    this.actors.update(s, this.camera.position, time, dt);
+    this.actors.update(s, this.camera.position, time, dt, this.aim);
 
     // Câmera em terceira pessoa sobre o ombro.
     this.aim.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     const fov = 68 + Math.min(26, Math.max(0, speed - 16) * 0.3);
-    const far = this.playerPos.y > 120 ? 5000 : 900;
+    const far = this.playerPos.y > 120 ? 7000 : this.environment.range + 200;
     if (this.camera.far !== far) {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
@@ -283,7 +286,7 @@ export class GameView {
     }
 
     this.effects.update(dt);
-    this.environment.follow(this.playerPos, this.camera.position, time, dt, s[H.hour]!);
+    this.environment.follow(this.playerPos, this.camera.position, time, s[H.hour]!);
     this.renderer.render(this.scene, this.camera);
   }
 }

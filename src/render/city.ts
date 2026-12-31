@@ -4,7 +4,7 @@
  * detalhada. Quebrar um módulo zera o trecho de índices dele, sem refazer nada.
  */
 import * as THREE from 'three';
-import { BLOCK, CELL, PITCH, blockCenter, blockIndex, blockKey } from '../shared/constants';
+import { BLOCK, CELL, LEVEL, PITCH, blockCenter, blockIndex, blockKey, keyCoords } from '../shared/constants';
 import type { SaveData } from '../shared/protocol';
 import { THEMES } from '../shared/themes';
 import { ChunkKind, PropType, generateBlock, type BlockDef, type BuildingDef, type ChunkDef } from '../shared/worldgen';
@@ -15,6 +15,8 @@ import { MODULES, slabModule, type Lod } from './modules';
 
 const hash = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
 const FACE_YAW = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
+/** Andares com fachada detalhada; acima disso vale a versão simples. */
+const DETAIL_FLOORS = 4;
 
 interface Placement {
   t: Template;
@@ -113,14 +115,17 @@ function hide(mesh: THREE.Mesh | null, range: Range | undefined) {
   index.needsUpdate = true;
 }
 
-/** Escolhe o módulo visual de cada peça física. */
-function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef): { lod: Lod; yaw: number; stretch: number } {
-  const r = hash(b.seed + c.id * 1.31);
+/** Escolhe o módulo visual de cada peça física (ou de metade dela, se for larga). */
+function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef, part = 0): { lod: Lod; yaw: number; stretch: number } {
+  const r = hash(b.seed + c.id * 1.31 + part * 0.77);
+  const tier = b.tiers.find((t) => c.level >= t.from && c.level < t.to) ?? b.tiers[0]!;
   if (c.kind === ChunkKind.Slab) {
-    const hw = (b.nx * CELL) / 2;
-    const hd = (b.nz * CELL) / 2;
+    const hw = (tier.nx * CELL) / 2;
+    const hd = (tier.nz * CELL) / 2;
     const [ox, oz] = [c.x - b.x, c.z - b.z];
-    const roof = c.level === b.levels - 1;
+    // O topo de cada recuo também é cobertura, com mureta.
+    const roof = c.level === tier.to - 1;
+    const summit = c.level === b.levels - 1;
     // Na França os prédios médios também têm telhado inclinado, de ardósia.
     const house = roof && (b.style === 'casa' || (b.style === 'comercio' && THEMES[def.theme]!.country === 'França'));
     return {
@@ -129,7 +134,8 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef): { lod: Lod; yaw:
         w: c.hx * 2, d: c.hz * 2, type: roof ? (house ? 'house' : 'roof') : 'floor',
         edges: [ox + c.hx > hw - 0.01, ox - c.hx < 0.01 - hw, oz + c.hz > hd - 0.01, oz - c.hz < 0.01 - hd],
         ox: house ? ox : 0, oz: house ? oz : 0, half: hw,
-        gear: roof ? (house ? b.seed % 2 : Math.floor(r * 6)) : 9,
+        // Antena no alto dos arranha-céus, em uma só das lajes.
+        gear: !roof ? 9 : house ? b.seed % 2 : !summit ? 3 : b.levels >= 14 && ox < 0 && oz < 0 ? 6 : Math.floor(r * 6),
         tile: house ? THEMES[def.theme]!.roof : 0,
       }),
     };
@@ -138,7 +144,14 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef): { lod: Lod; yaw:
   const country = THEMES[def.theme]!.country;
   const shutters = () => MODULES.home[Math.floor(hash(b.seed * 3) * 3) * 2 + (r > 0.7 ? 1 : 0)]!;
   let lod: Lod;
-  if (country === 'Egito' && b.style !== 'hospital' && (b.style !== 'comercio' || c.level > 0)) {
+  if (b.span === 2 && b.style === 'torre') {
+    // Três fachadas de arranha-céu: pele de vidro, vidro com pilares ou janelas.
+    const look = b.seed % 3;
+    const along = c.face < 2 ? c.x - b.x : c.z - b.z;
+    const edge = (c.face < 2 ? tier.nx : tier.nz) * CELL / 2;
+    const outer = Math.abs(along + (part ? 1 : -1) * CELL / 2) > edge - CELL;
+    lod = look === 1 && outer ? pick(MODULES.pier) : look === 2 && c.kind === ChunkKind.Wall ? MODULES.plaster[0]! : pick(MODULES.curtain);
+  } else if (country === 'Egito' && b.style !== 'hospital' && (b.style !== 'comercio' || c.level > 0)) {
     // Fachadas de reboco, com janelas pequenas, no lugar das cortinas de vidro.
     lod = c.kind === ChunkKind.Glass || r > 0.45 ? MODULES.desert[b.seed % 2 === 0 && c.level > 0 && r > 0.85 ? 1 : 0]! : MODULES.plaster[0]!;
   } else if (country === 'França' && b.style === 'comercio' && c.kind === ChunkKind.Wall) {
@@ -157,7 +170,7 @@ function moduleFor(def: BlockDef, b: BuildingDef, c: ChunkDef): { lod: Lod; yaw:
     lod = c.level > 0 && column ? set[2]! : set[r > 0.78 ? 1 : 0]!;
   }
   const width = (c.face < 2 ? c.hx : c.hz) * 2;
-  return { lod, yaw: FACE_YAW[c.face]!, stretch: width / CELL };
+  return { lod, yaw: FACE_YAW[c.face]!, stretch: width / b.span / CELL };
 }
 
 export class City {
@@ -169,6 +182,30 @@ export class City {
   /** Raio visível em quarteirões e distância do detalhe completo em metros. */
   radius = 5;
   detail = 75;
+  /** Muda quando um quarteirão entra, sai ou é danificado. */
+  version = 0;
+  private remains = new Map<number, number[]>();
+
+  has(key: number) {
+    return this.blocks.has(key);
+  }
+
+  /** Fração ainda de pé de um prédio, para o horizonte distante. */
+  standing(key: number, building: number) {
+    const gone = this.destroyed.get(key);
+    if (!gone?.size) return 1;
+    let list = this.remains.get(key);
+    if (!list) {
+      const { i, j } = keyCoords(key);
+      list = generateBlock(this.seed, i, j).buildings.map((b) => {
+        let alive = 0;
+        for (let id = b.first; id < b.first + b.count; id++) if (!gone.has(id)) alive++;
+        return alive / b.count;
+      });
+      this.remains.set(key, list);
+    }
+    return list[building] ?? 1;
+  }
 
   constructor(private scene: THREE.Scene, private seed: number, save: SaveData | null) {
     for (const [key, ids] of save?.broken ?? []) this.destroyed.set(key, new Set(ids));
@@ -181,20 +218,39 @@ export class City {
     return t;
   }
 
-  private placements(def: BlockDef, level: 'near' | 'far'): Placement[] {
-    return def.chunks.map((c) => {
+  /** Peças visuais do quarteirão e quantas cabem a cada módulo físico. */
+  private placements(def: BlockDef, level: 'near' | 'far') {
+    const list: Placement[] = [];
+    const parts: number[] = [];
+    for (const c of def.chunks) {
       const b = def.buildings[c.building]!;
-      const m = moduleFor(def, b, c);
-      return {
-        t: m.lod[level], x: c.x, y: c.y, z: c.z, cos: Math.round(Math.cos(m.yaw)), sin: Math.round(Math.sin(m.yaw)),
-        stretch: m.stretch, color: b.color, seed: b.seed + c.id * 7.7,
-      };
-    });
+      const count = c.kind === ChunkKind.Slab ? 1 : b.span;
+      parts.push(count);
+      for (let part = 0; part < count; part++) {
+        const m = moduleFor(def, b, c, part);
+        const shift = count === 1 ? 0 : (part - 0.5) * ((c.face < 2 ? c.hx : c.hz) * 2 / count);
+        list.push({
+          t: m.lod[c.level > DETAIL_FLOORS && c.kind !== ChunkKind.Slab ? 'far' : level], x: c.x + (c.face >= 0 && c.face < 2 ? shift : 0), y: c.y, z: c.z + (c.face >= 2 ? shift : 0),
+          cos: Math.round(Math.cos(m.yaw)), sin: Math.round(Math.sin(m.yaw)),
+          stretch: m.stretch, color: b.color, seed: b.seed + c.id * 7.7 + part,
+        });
+      }
+    }
+    return { list, parts };
   }
 
   private buildings(block: Block, level: 'near' | 'far') {
     if (!block.def.chunks.length) return null;
-    const { mesh, ranges } = merge(this.placements(block.def, level), this.material, block.center);
+    const { list, parts } = this.placements(block.def, level);
+    const merged = merge(list, this.material, block.center);
+    const mesh = merged.mesh;
+    let at = 0;
+    const ranges: Range[] = parts.map((count) => {
+      const first = merged.ranges[at]!;
+      const last = merged.ranges[at + count - 1]!;
+      at += count;
+      return [first[0], last[0] + last[1] - first[0]];
+    });
     for (const id of this.destroyed.get(block.def.key) ?? []) hide(mesh, ranges[id]);
     mesh.castShadow = level === 'near';
     this.scene.add(mesh);
@@ -216,12 +272,13 @@ export class City {
       bounds: def.buildings.map((b) => {
         const box = new THREE.Box3();
         box.min.set(b.x - (b.nx * CELL) / 2 - 0.3, 0, b.z - (b.nz * CELL) / 2 - 0.3);
-        box.max.set(b.x + (b.nx * CELL) / 2 + 0.3, b.levels * 3 + 4.5, b.z + (b.nz * CELL) / 2 + 0.3);
+        box.max.set(b.x + (b.nx * CELL) / 2 + 0.3, b.levels * LEVEL + 4.5, b.z + (b.nz * CELL) / 2 + 0.3);
         return box;
       }),
     };
     this.buildings(block, 'far');
     this.blocks.set(def.key, block);
+    this.version++;
   }
 
   private drop(mesh: THREE.Mesh | null) {
@@ -244,6 +301,7 @@ export class City {
       this.drop(b.near);
       this.drop(b.far);
       this.blocks.delete(key);
+      this.version++;
     }
     let pending = budget;
     // Em anéis, para o que está perto aparecer primeiro.
@@ -272,8 +330,8 @@ export class City {
       if (b.near) b.near.visible = near;
       if (b.far) b.far.visible = !near;
       // Só o que está perto entra no mapa de sombras.
-      b.ground.castShadow = d < 35;
-      if (b.near) b.near.castShadow = d < 45;
+      b.ground.castShadow = d < 24;
+      if (b.near) b.near.castShadow = d < 28;
     }
     if (wanted && budget > 0) this.buildings(wanted, 'near');
   }
@@ -294,6 +352,8 @@ export class City {
     let set = this.destroyed.get(key);
     if (!set) this.destroyed.set(key, (set = new Set()));
     const block = this.blocks.get(key);
+    this.remains.delete(key);
+    this.version++;
     for (const id of ids) {
       set.add(id);
       hide(block?.near ?? null, block?.nearRanges[id]);

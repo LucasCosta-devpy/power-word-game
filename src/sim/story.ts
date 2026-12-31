@@ -188,7 +188,7 @@ export class Story {
       case MissionId.Resgate: {
         const used = new Set<BuildingDef>();
         for (let k = 0; k < 3; k++) {
-          const at = this.building(18, 110, (b) => b.levels >= 2 && !used.has(b));
+          const at = this.building(18, 150, (b) => b.levels >= 2 && !used.has(b));
           if (!at) break;
           used.add(at.b);
           threats.spawn(ThreatKind.Victim, at.b.x, at.b.levels * LEVEL, at.b.z, tag);
@@ -223,7 +223,7 @@ export class Story {
         this.spawnShip(tag);
         break;
       case MissionId.Demolicao:
-        m.building = this.building(20, 100, (b) => b.levels >= 3);
+        m.building = (this.building(20, 120, (b) => b.levels >= 3 && b.levels <= 12) ?? this.building(20, 120, (b) => b.levels >= 3));
         break;
       case MissionId.Caos:
         m.total = 5;
@@ -375,7 +375,7 @@ export class Story {
       this.nextEvent = rng.range(200, 320);
       const c = this.cityCenter();
       // Só acontece onde há cidade para ser ameaçada.
-      if (Math.hypot(player.x - c.x, player.z - c.z) > 320) return;
+      if (Math.hypot(player.x - c.x, player.z - c.z) > 440) return;
       const roll = rng.next();
       const kind: EventKind = roll < 0.5 ? 'vilao' : roll < 0.8 ? 'monstro' : 'invasao';
       const site = this.away(90, 130);

@@ -128,6 +128,7 @@ function simpleGlass() {
   const k = new Kit();
   k.quad([[-W / 2, -H / 2, 0.05], [W / 2, -H / 2, 0.05], [W / 2, H / 2, 0.05], [-W / 2, H / 2, 0.05]], WHITE, K.glass + FIXED);
   k.quad([[-W / 2, -H / 2, 0.12], [W / 2, -H / 2, 0.12], [W / 2, -H / 2 + 0.34, 0.12], [-W / 2, -H / 2 + 0.34, 0.12]], WHITE, K.metal, () => 0.55);
+  for (const x of [-W / 2, W / 2 - 0.09]) k.quad([[x, -H / 2, 0.13], [x + 0.09, -H / 2, 0.13], [x + 0.09, H / 2, 0.13], [x, H / 2, 0.13]], 0x39434f, K.metal + FIXED);
   return k.template();
 }
 
@@ -230,6 +231,11 @@ function roofGear(k: Kit, gear: number, y: number) {
     k.box(0.5, y + 0.95, 1.12, 0.85, 1.8, 0.06, 0x54636b, K.metal + FIXED);
     k.box(-0.9, y + 3.6, -0.6, 0.06, 2.8, 0.06, DARK, K.metal + FIXED);
     k.box(-0.9, y + 4.4, -0.6, 0.9, 0.05, 0.05, DARK, K.metal + FIXED);
+  } else if (gear === 6) {
+    // Mastro com luz de aviso.
+    k.add(new THREE.CylinderGeometry(0.5, 0.9, 1.6, 8).translate(0, y + 0.8, 0), steel, K.metal + FIXED);
+    k.add(new THREE.CylinderGeometry(0.08, 0.28, 14, 6).translate(0, y + 8.6, 0), 0x9aa2aa, K.metal + FIXED);
+    k.add(new THREE.SphereGeometry(0.28, 8, 6).translate(0, y + 15.7, 0), 0xff4a3a, K.glow + FIXED);
   } else if (gear === 3) {
     // Jardim de cobertura.
     k.box(0, y + 0.2, 0, 3.6, 0.4, 2.4, 0x7b5138, K.plain + FIXED);

@@ -10,10 +10,11 @@ export const LEVEL = 3; // altura de um andar
 export const SLAB_T = 0.3;
 
 /** Cada "país" é uma área de MACRO x MACRO quarteirões com uma cidade no meio. */
-export const MACRO = 18;
-export const CITY_RADIUS = 4;
+export const MACRO = 24;
+/** Alcance máximo de uma cidade, em quarteirões a partir do centro. */
+export const CITY_RADIUS = 9;
 
-export const DEBRIS_MAX = 320;
+export const DEBRIS_MAX = 600;
 export const MAX_CARS = 64;
 export const MAX_PEDS = 180;
 export const MAX_ANIMALS = 60;

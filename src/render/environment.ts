@@ -1,8 +1,8 @@
 /** Céu com nuvens, sol, neblina e o chão que se estende até o horizonte. */
 import * as THREE from 'three';
-import { CLOUD_ALT, SPACE_ALT } from '../shared/constants';
+import { CITY_RADIUS, CLOUD_ALT, MACRO, PITCH, ROAD, SIDEWALK, SPACE_ALT } from '../shared/constants';
+import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
-import { themeAt } from '../shared/worldgen';
 
 const SUN = new THREE.Vector3(0.48, 0.62, 0.42).normalize();
 const HORIZON = 0xbcd3ea;
@@ -34,6 +34,14 @@ function skyMaterial(time: { value: number }, space: { value: number }, night = 
           vec3 cloud = mix(vec3(1.0, 0.98, 0.95), vec3(0.6, 0.68, 0.82), smoothstep(0.45, 0.85, light));
           c = mix(c, cloud, cover * 0.92 * (1.0 - space));
         }
+        // Duas serras ao longe, esmaecidas pelo ar; somem quando se sobe.
+        vec2 around = normalize(v.xz + 1e-5);
+        if (v.y < 0.07 && space < 0.35) for (int k = 0; k < 2; k++) {
+          float ridge = fbm(around * (3.2 + float(k) * 2.6) + float(k) * 11.0);
+          float top = (0.006 + 0.085 * max(0.0, ridge - 0.34)) * (1.0 - float(k) * 0.42);
+          float inside = (1.0 - smoothstep(top - 0.0015, top + 0.0015, v.y)) * (1.0 - smoothstep(0.02, 0.35, space));
+          c = mix(c, mix(horizon, vec3(0.2, 0.33, 0.52), 0.34 + float(k) * 0.2), inside);
+        }
         // Fim de tarde alaranjado e noite estrelada.
         c = mix(c, vec3(1.0, 0.5, 0.26), dusk * pow(1.0 - up, 4.0) * 0.75);
         if (night > 0.0) {
@@ -56,19 +64,118 @@ function skyMaterial(time: { value: number }, space: { value: number }, night = 
   });
 }
 
+const CLOUD_CELL = 420;
+const CLOUD_REACH = 6;
+const PUFFS = 7;
+
+function cloudPuffs(time: { value: number }) {
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { time },
+    vertexShader: `
+      varying vec2 p; varying float fade; varying float seed;
+      void main(){
+        p = position.xy * 2.0;
+        seed = fract(instanceMatrix[3].x * 0.013 + instanceMatrix[3].z * 0.017);
+        vec4 center = viewMatrix * vec4(instanceMatrix[3].xyz, 1.0);
+        fade = (1.0 - smoothstep(1500.0, 2500.0, -center.z)) * smoothstep(8.0, 90.0, -center.z);
+        center.xy += position.xy * vec2(instanceMatrix[0].x, instanceMatrix[1].y);
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `
+      uniform float time; varying vec2 p; varying float fade; varying float seed;
+      float h(vec2 q){ return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 q){ vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
+      void main(){
+        vec2 q = p * 2.2 + seed * 40.0 + vec2(time * 0.02, 0.0);
+        float detail = n(q) * 0.65 + n(q * 2.6) * 0.35;
+        float a = smoothstep(1.0, 0.15, length(p) + (detail - 0.5) * 0.8) * fade * 0.62;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(mix(vec3(0.74, 0.8, 0.9), vec3(1.0, 0.99, 0.97), smoothstep(-0.6, 0.7, p.y + (detail - 0.5))), a);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, 900);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/**
+ * Chão até o horizonte: desenha as mesmas ruas, calçadas e o mesmo contorno de
+ * cidade usados de perto, e uma colcha de lavouras no campo.
+ */
+function groundMaterial() {
+  // Lambert: este chão ocupa meia tela e precisa ser barato.
+  const material = new THREE.MeshLambertMaterial();
+  const colors = THEMES.map((t) => new THREE.Color(t.ground));
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.country = { value: colors };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+      uniform vec3 country[${THEMES.length}]; varying vec3 vGround;
+      float patchHash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float cityAt(vec2 block, vec2 macro){
+        vec2 l = block - macro * ${MACRO.toFixed(1)};
+        float a = atan(l.y, l.x + 1e-4);
+        float r = min(${CITY_RADIUS.toFixed(1)}, 7.0 + 1.4 * sin(3.0 * a + macro.x * 1.7 + macro.y * 2.3) + 0.9 * sin(5.0 * a + macro.x * 3.1 - macro.y * 1.3));
+        return step(dot(l, l), r * r);
+      }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        vec2 block = floor(vGround.xz / ${PITCH.toFixed(1)});
+        vec2 local = vGround.xz - block * ${PITCH.toFixed(1)};
+        vec2 macro = floor((block + ${(MACRO / 2).toFixed(1)}) / ${MACRO.toFixed(1)});
+        vec2 cell = block - macro * ${MACRO.toFixed(1)};
+        int theme = int(mod(macro.x + 2.0 * macro.y, ${THEMES.length.toFixed(1)}));
+        vec3 base = country[theme];
+        float blur = clamp(max(fwidth(vGround.x), fwidth(vGround.z)) / 9.0, 0.0, 1.0);
+        float edge = min(min(local.x, ${PITCH.toFixed(1)} - local.x), min(local.y, ${PITCH.toFixed(1)} - local.y));
+        float city = cityAt(block, macro);
+        vec3 color;
+        if (city > 0.5) {
+          vec3 asphalt = vec3(0.07, 0.075, 0.095);
+          vec3 lot = mix(vec3(0.3, 0.28, 0.25), base, step(0.62, patchHash(floor(vGround.xz / 12.0))) * 0.8);
+          vec3 sharp = edge < ${(ROAD / 2).toFixed(1)} ? asphalt : edge < ${(ROAD / 2 + SIDEWALK).toFixed(1)} ? vec3(0.42, 0.4, 0.37) : lot;
+          color = mix(sharp, mix(lot, asphalt, 0.3), blur);
+        } else {
+          float pick = patchHash(block * 2.0 + floor(local / 24.0));
+          vec3 field = base * (0.82 + pick * 0.36);
+          if (pick > 0.8) field = mix(base, vec3(0.62, 0.48, 0.18), 0.6);
+          else if (pick < 0.12) field = mix(base, vec3(0.3, 0.17, 0.09), 0.55);
+          color = mix(field, base, blur * 0.5);
+          // Rodovias que ligam as cidades.
+          bool road = (cell.x == 0.0 && local.x < 6.0) || (cell.y == 0.0 && local.y < 6.0)
+            || (mod(block.x + 1.0 + ${(MACRO / 2).toFixed(1)}, ${MACRO.toFixed(1)}) == ${(MACRO / 2).toFixed(1)} && local.x > 42.0)
+            || (mod(block.y + 1.0 + ${(MACRO / 2).toFixed(1)}, ${MACRO.toFixed(1)}) == ${(MACRO / 2).toFixed(1)} && local.y > 42.0);
+          if (road) color = mix(vec3(0.08, 0.085, 0.1), color, blur * 0.6);
+        }
+        diffuseColor.rgb = color;
+      }`);
+  };
+  return material;
+}
+
 export class Environment {
   readonly sun = new THREE.DirectionalLight(0xffecc9, 2.7);
   private sky: THREE.Mesh;
-  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  private fog = new THREE.Fog(HORIZON, 110, 220);
+  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>;
+  private puffs: THREE.InstancedMesh;
+  private cell = '';
+  private fog = new THREE.Fog(HORIZON, 200, 1300);
   private time = { value: 0 };
   private tone = new THREE.Color();
+  private matrix = new THREE.Matrix4();
   private space = { value: 0 };
   private night = { value: 0 };
   private dusk = { value: 0 };
   private hemisphere = new THREE.HemisphereLight(0xcfe3ff, 0x8a7a63, 1.05);
   private scene: THREE.Scene;
-  private deck: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     const geometry = new THREE.SphereGeometry(700, 32, 20);
@@ -100,46 +207,24 @@ export class Environment {
     cam.far = 420;
     scene.add(this.sun, this.sun.target);
 
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: THEMES[0]!.ground, roughness: 1 }));
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), groundMaterial());
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = -0.4;
     scene.add(this.ground);
 
-    // Mar de nuvens: esconde a cidade quando se sobe muito.
-    this.deck = new THREE.Mesh(
-      new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        uniforms: { time: this.time, opacity: { value: 0 }, eye: { value: new THREE.Vector3() } },
-        vertexShader: 'varying vec3 w; void main(){ w = (modelMatrix * vec4(position,1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(w,1.0); }',
-        fragmentShader: `
-          uniform float time; uniform float opacity; uniform vec3 eye; varying vec3 w;
-          float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-          float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
-          void main(){
-            vec2 p = w.xz * 0.0045 + vec2(time * 0.01, 0.0);
-            float v = n(p) * 0.55 + n(p * 2.7) * 0.28 + n(p * 7.3) * 0.17;
-            float far = 1.0 - smoothstep(1400.0, 4000.0, distance(w.xz, eye.xz));
-            float a = smoothstep(0.34, 0.66, v) * far * opacity;
-            gl_FragColor = vec4(mix(vec3(0.72, 0.78, 0.88), vec3(1.0, 0.99, 0.96), smoothstep(0.45, 0.8, v)), a);
-            #include <colorspace_fragment>
-          }`,
-      }),
-    );
-    this.deck.position.y = CLOUD_ALT;
-    this.deck.frustumCulled = false;
-    this.deck.visible = false;
-    scene.add(this.deck);
+    this.puffs = cloudPuffs(this.time);
+    scene.add(this.puffs);
   }
 
-  /** A neblina esconde a borda do mundo carregado. */
+  /** A névoa dá profundidade: começa leve e só fecha perto do fim do horizonte. */
   setRange(metres: number, dt = 1) {
     const far = this.fog.far + (metres - this.fog.far) * Math.min(1, dt * 1.5);
-    this.fog.near = far * 0.5;
+    this.fog.near = Math.min(260, far * 0.14);
     this.fog.far = far;
+  }
+
+  get range() {
+    return this.fog.far;
   }
 
   /** Luz, céu e neblina conforme a hora do jogo. */
@@ -157,20 +242,39 @@ export class Environment {
     ((this.sky.material as THREE.ShaderMaterial).uniforms.horizon!.value as THREE.Color).copy(this.fog.color);
   }
 
-  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, dt: number, hour = 12) {
+  /** Nuvens soltas em lugares fixos do céu: atravessa-se entre elas. */
+  private placeClouds(camera: THREE.Vector3) {
+    const [ci, cj] = [Math.floor(camera.x / CLOUD_CELL), Math.floor(camera.z / CLOUD_CELL)];
+    const cell = `${ci},${cj}`;
+    if (cell === this.cell) return;
+    this.cell = cell;
+    let n = 0;
+    for (let i = ci - CLOUD_REACH; i <= ci + CLOUD_REACH; i++) {
+      for (let j = cj - CLOUD_REACH; j <= cj + CLOUD_REACH; j++) {
+        const rng = createRng((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0);
+        if (!rng.chance(0.4)) continue;
+        const x = (i + rng.next()) * CLOUD_CELL;
+        const z = (j + rng.next()) * CLOUD_CELL;
+        const y = CLOUD_ALT + rng.range(-45, 70);
+        const width = rng.range(60, 150);
+        for (let p = 0; p < PUFFS && n < this.puffs.instanceMatrix.count; p++, n++) {
+          const size = width * rng.range(0.35, 0.65) * (1 - Math.abs(p / PUFFS - 0.5) * 0.7);
+          this.matrix.makeScale(size, size * 0.58, size).setPosition(x + (p / PUFFS - 0.5) * width * 1.6 + rng.range(-10, 10), y + rng.range(-8, 14), z + rng.range(-width, width) * 0.35);
+          this.puffs.setMatrixAt(n, this.matrix);
+        }
+      }
+    }
+    this.puffs.count = n;
+    this.puffs.instanceMatrix.needsUpdate = true;
+  }
+
+  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, hour = 12) {
     this.daylight(hour);
     this.time.value = time;
     this.space.value = THREE.MathUtils.smoothstep(camera.y, CLOUD_ALT, SPACE_ALT);
-    const deck = this.deck;
-    deck.visible = camera.y > 70;
-    deck.material.uniforms.opacity!.value = THREE.MathUtils.smoothstep(camera.y, 70, CLOUD_ALT - 40);
-    (deck.material.uniforms.eye!.value as THREE.Vector3).copy(camera);
-    deck.position.x = camera.x;
-    deck.position.z = camera.z;
+    this.placeClouds(camera);
     this.sky.position.copy(camera);
     this.ground.position.set(target.x, -0.4, target.z);
-    this.tone.set(THEMES[themeAt(target.x, target.z)]!.ground);
-    this.ground.material.color.lerp(this.tone, Math.min(1, dt * 1.5));
     // Encaixa a sombra em uma grade para não tremer ao andar.
     const x = Math.round(target.x / 2) * 2;
     const z = Math.round(target.z / 2) * 2;

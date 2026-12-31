@@ -5,7 +5,7 @@
 import {
   BLOCK, CELL, CITY_RADIUS, LEVEL, MACRO, PITCH, SIDEWALK, SLAB_T, blockCenter, blockKey, roadCoord,
 } from './constants';
-import { createRng, type Rng } from './rng';
+import { createRng } from './rng';
 import { THEMES } from './themes';
 import { CarType, PAINTS, TRAFFIC_MIX } from './vehicles';
 
@@ -26,13 +26,23 @@ export interface ChunkDef {
 
 export type BuildingStyle = 'torre' | 'comercio' | 'casa' | 'hospital' | 'escola';
 
-export interface BuildingDef {
-  id: number; seed: number;
+/** Trecho vertical com a mesma planta: os recuos dos arranha-céus. */
+export interface Tier { nx: number; nz: number; from: number; to: number }
+
+export interface BuildingPlan {
   x: number; z: number;
+  /** Planta da base, em células. */
   nx: number; nz: number;
   levels: number;
   style: BuildingStyle;
   color: number;
+  tiers: Tier[];
+  /** Largura de cada módulo de parede, em células. */
+  span: 1 | 2;
+}
+
+export interface BuildingDef extends BuildingPlan {
+  id: number; seed: number;
   first: number; count: number;
 }
 
@@ -66,7 +76,18 @@ const macroOf = (i: number) => Math.floor((i + MACRO / 2) / MACRO);
 export const localOf = (i: number) => i - macroOf(i) * MACRO;
 export const themeOf = (i: number, j: number) => (((macroOf(i) + 2 * macroOf(j)) % THEMES.length) + THEMES.length) % THEMES.length;
 export const themeAt = (x: number, z: number) => themeOf(Math.floor(x / PITCH), Math.floor(z / PITCH));
-export const isCity = (i: number, j: number) => Math.abs(localOf(i)) <= CITY_RADIUS && Math.abs(localOf(j)) <= CITY_RADIUS;
+/**
+ * A cidade tem contorno irregular, diferente em cada país. O shader do chão
+ * distante repete esta mesma conta.
+ */
+export function isCity(i: number, j: number) {
+  const li = localOf(i);
+  const lj = localOf(j);
+  const [mi, mj] = [macroOf(i), macroOf(j)];
+  const a = Math.atan2(lj, li);
+  const r = Math.min(CITY_RADIUS, 7 + 1.4 * Math.sin(3 * a + mi * 1.7 + mj * 2.3) + 0.9 * Math.sin(5 * a + mi * 3.1 - mj * 1.3));
+  return li * li + lj * lj <= r * r;
+}
 
 /** Trecho de rua vertical (x = linha k) ao lado da fileira j de quarteirões. */
 export const roadV = (k: number, j: number) => localOf(k) === 0 || isCity(k, j) || isCity(k - 1, j);
@@ -97,66 +118,137 @@ export function nearbyCities(x: number, z: number) {
 
 export const SPAWN = { x: blockCenter(0), y: 1.2, z: PITCH - 10, yaw: Math.PI };
 
-function districtOf(i: number, j: number, rng: Rng): BlockKind {
+/** Praça, parque, escola e hospital, em coordenadas locais da cidade. */
+export const PLACES = { square: { i: 0, j: 0 }, park: { i: -2, j: 1 }, school: { i: -2, j: -2 }, hospital: { i: 2, j: -1 } };
+
+const blockRng = (seed: number, i: number, j: number, salt: number) => createRng((seed ^ Math.imul(blockKey(i, j), salt)) >>> 0);
+
+function districtOf(seed: number, i: number, j: number): BlockKind {
   const li = localOf(i);
   const lj = localOf(j);
+  const rng = blockRng(seed, i, j, 0x2c1b3c6d);
   if (!isCity(i, j)) {
     const r = rng.next();
     return r < 0.18 ? 'fazenda' : r < 0.55 ? 'mata' : 'campo';
   }
-  if (li === 0 && lj === 0) return 'praca';
-  if (li === -2 && lj === 1) return 'parque';
-  if (li === 2 && lj === -1) return 'hospital';
-  if (li === -2 && lj === -2) return 'escola';
-  const ring = Math.max(Math.abs(li), Math.abs(lj));
-  return ring <= 1 ? 'centro' : ring <= 3 ? 'comercial' : 'residencial';
+  if (li === PLACES.square.i && lj === PLACES.square.j) return 'praca';
+  if (li === PLACES.park.i && lj === PLACES.park.j) return 'parque';
+  if (li === PLACES.hospital.i && lj === PLACES.hospital.j) return 'hospital';
+  if (li === PLACES.school.i && lj === PLACES.school.j) return 'escola';
+  const d = Math.hypot(li, lj);
+  if (d <= 2.9) return 'centro';
+  // Parques espalhados quebram a malha.
+  if (rng.chance(0.07)) return 'parque';
+  return d <= 5.2 ? 'comercial' : 'residencial';
 }
 
-function addBuilding(block: BlockDef, rng: Rng, x: number, z: number, nx: number, nz: number, levels: number, style: BuildingStyle, color: number) {
-  const b: BuildingDef = {
-    id: block.buildings.length, seed: rng.int(0, 1e6), x, z, nx, nz, levels, style, color, first: block.chunks.length, count: 0,
+const LOTS = [[-9, -9], [9, -9], [-9, 9], [9, 9]] as const;
+
+/**
+ * Só a volumetria dos prédios de um quarteirão. É barata o bastante para o
+ * horizonte distante, e é dela que o quarteirão completo nasce.
+ */
+export function layoutBlock(seed: number, i: number, j: number): { kind: BlockKind; theme: number; buildings: BuildingPlan[] } {
+  const theme = themeOf(i, j);
+  const t = THEMES[theme]!;
+  const kind = districtOf(seed, i, j);
+  const rng = blockRng(seed, i, j, 0x85ebca6b);
+  const cx = blockCenter(i);
+  const cz = blockCenter(j);
+  const buildings: BuildingPlan[] = [];
+  const add = (ox: number, oz: number, nx: number, nz: number, levels: number, style: BuildingStyle, color: number, tiers?: Tier[], span: 1 | 2 = 1) =>
+    buildings.push({ x: cx + ox, z: cz + oz, nx, nz, levels, style, color, tiers: tiers ?? [{ nx, nz, from: 0, to: levels }], span });
+  const [low, high] = t.levels.high;
+  // Quanto mais perto do marco zero, mais alto.
+  const core = 1 - Math.min(1, Math.hypot(localOf(i), localOf(j)) / 3.4);
+  const height = (factor = 1) => Math.round((low + (high - low) * Math.min(1, rng.next() * 0.75 + core * 0.55)) * factor);
+  const tower = (ox: number, oz: number, nx: number, nz: number, levels: number) => {
+    const style: BuildingStyle = rng.chance(0.8) ? 'torre' : 'comercio';
+    const tiers: Tier[] = [{ nx, nz, from: 0, to: levels }];
+    // Coroamento recuado.
+    if (levels >= 14 && nx >= 4 && nz >= 4 && rng.chance(0.55)) {
+      const cut = Math.round(levels * rng.range(0.7, 0.86));
+      tiers[0]!.to = cut;
+      tiers.push({ nx: nx - 2, nz: nz - 2, from: cut, to: levels });
+    }
+    add(ox, oz, nx, nz, levels, style, rng.pick(t.tower), tiers, 2);
   };
-  const w = nx * CELL;
-  const d = nz * CELL;
+
+  if (kind === 'centro') {
+    const roll = rng.next();
+    if (roll < 0.3) {
+      // Um gigante sobre um embasamento, afinando em direção ao topo.
+      const levels = height(1.2);
+      const [a, b] = [rng.int(3, 4), Math.round(levels * rng.range(0.62, 0.75))];
+      add(0, 0, 8, 8, levels, 'torre', rng.pick(t.tower), [{ nx: 8, nz: 8, from: 0, to: a }, { nx: 6, nz: 6, from: a, to: b }, { nx: 4, nz: 4, from: b, to: levels }], 2);
+    } else if (roll < 0.52) {
+      const along = rng.chance(0.5);
+      for (const side of [-1, 1]) tower(along ? side * 9 : 0, along ? 0 : side * 9, along ? 4 : 8, along ? 8 : 4, height());
+    } else for (const [ox, oz] of LOTS) tower(ox, oz, 4, 4, height(rng.range(0.55, 1)));
+  } else if (kind === 'comercial') {
+    for (const [ox, oz] of LOTS) {
+      if (rng.chance(0.09)) tower(ox, oz, 4, 4, rng.int(low - 4, low + 4));
+      else add(ox, oz, 4, 4, rng.int(...t.levels.mid), 'comercio', rng.pick(t.mid));
+    }
+  } else if (kind === 'residencial') {
+    for (const [ox, oz] of LOTS) {
+      if (rng.chance(0.16)) add(ox, oz, 3, 3, rng.int(3, 5), 'comercio', rng.pick(t.mid));
+      else add(ox, oz, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+    }
+  } else if (kind === 'hospital') add(0, 0, 8, 5, 5, 'hospital', 0xf1f4f5);
+  else if (kind === 'escola') add(0, -6, 8, 4, 2, 'escola', 0xe0a057);
+  else if (kind === 'fazenda') add(-8, -8, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+  return { kind, theme, buildings };
+}
+
+function addBuilding(block: BlockDef, seed: number, plan: BuildingPlan) {
+  const b: BuildingDef = { ...plan, id: block.buildings.length, seed, first: block.chunks.length, count: 0 };
+  const { x, z, style, span } = b;
   const wallH = LEVEL - SLAB_T;
-  const hasDoor = style !== 'torre' || rng.chance(0.5);
-  const doorCell = Math.floor(nx / 2);
+  const hasDoor = style !== 'torre' || seed % 2 === 0;
   // A porta fica na face voltada para a rua mais próxima do quarteirão.
   const doorFace = z >= blockCenter(block.j) ? 0 : 1;
   const push = (c: Omit<ChunkDef, 'id' | 'building'>) => block.chunks.push({ id: block.chunks.length, building: b.id, ...c });
 
-  for (let level = 0; level < levels; level++) {
-    const y = level * LEVEL + wallH / 2;
-    for (let face = 0; face < 4; face++) {
-      const alongX = face < 2;
-      const n = alongX ? nx : nz;
-      for (let k = 0; k < n; k++) {
-        if (hasDoor && level === 0 && face === doorFace && k === doorCell) continue;
-        const corner = k === 0 || k === n - 1;
-        let kind = ChunkKind.Wall;
-        if (style === 'torre') kind = corner || (level === 0 && k % 2 === 0) ? ChunkKind.Wall : ChunkKind.Glass;
-        else if (style === 'comercio') kind = level === 0 && !corner ? ChunkKind.Glass : ChunkKind.Wall;
-        else if (style === 'hospital') kind = !corner && k % 2 === 1 ? ChunkKind.Glass : ChunkKind.Wall;
-        const thick = kind === ChunkKind.Glass ? 0.15 : 0.4;
-        const offset = (k + 0.5) * CELL - (n * CELL) / 2;
-        if (alongX) {
-          const sz = face === 0 ? 1 : -1;
-          push({ kind, level, face, x: x + offset, y, z: z + sz * (d / 2 - 0.2), hx: CELL / 2, hy: wallH / 2, hz: thick / 2 });
-        } else {
-          const sx = face === 2 ? 1 : -1;
-          // Encurta os módulos das pontas para não sobrepor as faces frontais.
-          const trimStart = k === 0 ? 0.4 : 0;
-          const trimEnd = k === n - 1 ? 0.4 : 0;
-          push({ kind, level, face, x: x + sx * (w / 2 - 0.2), y, z: z + offset + (trimStart - trimEnd) / 2, hx: thick / 2, hy: wallH / 2, hz: (CELL - trimStart - trimEnd) / 2 });
+  for (const tier of b.tiers) {
+    const { nx, nz } = tier;
+    const w = nx * CELL;
+    const d = nz * CELL;
+    for (let level = tier.from; level < tier.to; level++) {
+      const y = level * LEVEL + wallH / 2;
+      for (let face = 0; face < 4; face++) {
+        const alongX = face < 2;
+        const n = (alongX ? nx : nz) / span;
+        const width = CELL * span;
+        for (let k = 0; k < n; k++) {
+          if (hasDoor && level === 0 && face === doorFace && k === Math.floor(n / 2)) continue;
+          const corner = k === 0 || k === n - 1;
+          let kind = ChunkKind.Wall;
+          if (style === 'torre') kind = corner || (level === 0 && k % 2 === 0) ? ChunkKind.Wall : ChunkKind.Glass;
+          else if (style === 'comercio') kind = level === 0 && !corner ? ChunkKind.Glass : ChunkKind.Wall;
+          else if (style === 'hospital') kind = !corner && k % 2 === 1 ? ChunkKind.Glass : ChunkKind.Wall;
+          const thick = kind === ChunkKind.Glass ? 0.15 : 0.4;
+          const offset = (k + 0.5) * width - (n * width) / 2;
+          if (alongX) {
+            const sz = face === 0 ? 1 : -1;
+            push({ kind, level, face, x: x + offset, y, z: z + sz * (d / 2 - 0.2), hx: width / 2, hy: wallH / 2, hz: thick / 2 });
+          } else {
+            const sx = face === 2 ? 1 : -1;
+            // Encurta os módulos das pontas para não sobrepor as faces frontais.
+            const trimStart = k === 0 ? 0.4 : 0;
+            const trimEnd = k === n - 1 ? 0.4 : 0;
+            push({ kind, level, face, x: x + sx * (w / 2 - 0.2), y, z: z + offset + (trimStart - trimEnd) / 2, hx: thick / 2, hy: wallH / 2, hz: (width - trimStart - trimEnd) / 2 });
+          }
         }
       }
-    }
-    // Lajes em módulos de 2x2 células.
-    for (let i = 0; i < nx; i += 2) {
-      for (let k = 0; k < nz; k += 2) {
-        const sw = Math.min(2, nx - i) * CELL;
-        const sd = Math.min(2, nz - k) * CELL;
-        push({ kind: ChunkKind.Slab, level, face: -1, x: x - w / 2 + i * CELL + sw / 2, y: level * LEVEL + wallH + SLAB_T / 2, z: z - d / 2 + k * CELL + sd / 2, hx: sw / 2, hy: SLAB_T / 2, hz: sd / 2 });
+      // Lajes em módulos de 2x2 células, ou 4x4 nos arranha-céus.
+      const step = span * 2;
+      for (let i = 0; i < nx; i += step) {
+        for (let k = 0; k < nz; k += step) {
+          const sw = Math.min(step, nx - i) * CELL;
+          const sd = Math.min(step, nz - k) * CELL;
+          push({ kind: ChunkKind.Slab, level, face: -1, x: x - w / 2 + i * CELL + sw / 2, y: level * LEVEL + wallH + SLAB_T / 2, z: z - d / 2 + k * CELL + sd / 2, hx: sw / 2, hy: SLAB_T / 2, hz: sd / 2 });
+        }
       }
     }
   }
@@ -164,14 +256,11 @@ function addBuilding(block: BlockDef, rng: Rng, x: number, z: number, nx: number
   block.buildings.push(b);
 }
 
-const LOTS = [[-9, -9], [9, -9], [-9, 9], [9, 9]] as const;
-
 export function generateBlock(seed: number, i: number, j: number): BlockDef {
   const key = blockKey(i, j);
   const rng = createRng((seed ^ Math.imul(key, 0x9e3779b1)) >>> 0);
-  const theme = themeOf(i, j);
+  const { kind, theme, buildings } = layoutBlock(seed, i, j);
   const t = THEMES[theme]!;
-  const kind = districtOf(i, j, rng);
   const block: BlockDef = {
     key, i, j, theme, kind, city: isCity(i, j),
     roads: [roadV(i, j), roadV(i + 1, j), roadH(i, j), roadH(i, j + 1)],
@@ -186,23 +275,17 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
     for (let k = 0; k < n; k++) prop(type(), rng.range(-r, r), rng.range(-r, r), rng.range(0, 6.28));
   };
 
-  if (kind === 'centro') {
-    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 4, 4, rng.int(...t.levels.center), rng.chance(0.75) ? 'torre' : 'comercio', rng.pick(t.tower));
-    block.people = 6;
-  } else if (kind === 'comercial') {
-    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 4, 4, rng.int(...t.levels.mid), 'comercio', rng.pick(t.mid));
-    block.people = 5;
-  } else if (kind === 'residencial') {
-    for (const [ox, oz] of LOTS) addBuilding(block, rng, cx + ox, cz + oz, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
+  for (const plan of buildings) addBuilding(block, rng.int(0, 1e6), plan);
+
+  if (kind === 'centro') block.people = 8;
+  else if (kind === 'comercial') block.people = 5;
+  else if (kind === 'residencial') {
     for (const [x, z] of [[0, -9], [0, 9], [-9, 0], [9, 0]] as const) prop(tree(), x, z, rng.range(0, 6.28));
     block.people = 3;
     if (rng.chance(0.5)) animal(AnimalKind.Cat, rng.range(-3, 3), rng.range(-3, 3));
     animal(AnimalKind.Dog, rng.range(-4, 4), rng.range(-4, 4));
-  } else if (kind === 'hospital') {
-    addBuilding(block, rng, cx, cz, 8, 5, 5, 'hospital', 0xf1f4f5);
-    block.people = 5;
-  } else if (kind === 'escola') {
-    addBuilding(block, rng, cx, cz - 6, 8, 4, 2, 'escola', 0xe0a057);
+  } else if (kind === 'hospital') block.people = 5;
+  else if (kind === 'escola') {
     for (let k = 0; k < 6; k++) prop(tree(), -12 + k * 4.8, 10);
     prop(PropType.Bench, -6, 6, Math.PI);
     prop(PropType.Bench, 6, 6, Math.PI);
@@ -223,7 +306,6 @@ export function generateBlock(seed: number, i: number, j: number): BlockDef {
     animal(AnimalKind.Cat, -8, -8);
     block.people = 8;
   } else if (kind === 'fazenda') {
-    addBuilding(block, rng, cx - 8, cz - 8, 3, 3, rng.int(1, 2), 'casa', rng.pick(t.house));
     const beast = t.farm === 'cow' ? AnimalKind.Cow : t.farm === 'horse' ? AnimalKind.Horse : AnimalKind.Camel;
     for (let k = 0; k < 5; k++) animal(beast, rng.range(-2, 14), rng.range(-2, 14));
     animal(AnimalKind.Dog, -3, -3);
