@@ -6,6 +6,9 @@ Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre país
 ![Arranha-céus em Nova Aurora](docs/screenshots/37-arranha-ceus.jpg)
 ![Voando em direção a outra cidade](docs/screenshots/38-horizonte.jpg)
 ![Parede arrebentada com um soco](docs/screenshots/08-destruicao.jpg)
+![Guerra de gangues](docs/screenshots/39-guerra-de-gangues.jpg)
+![Nuvem do poder supremo](docs/screenshots/40-poder-supremo.jpg)
+![Quarteirão arrasado](docs/screenshots/41-quarteirao-arrasado.jpg)
 ![Golem avançando pela cidade](docs/screenshots/33-golem.jpg)
 ![Quadro de missões](docs/screenshots/32-quadro-de-missoes.jpg)
 
@@ -43,8 +46,9 @@ npm run dev        # abre em http://localhost:5173
 | Q | impacto no chão (quanto mais alto, mais forte) |
 | V ou botão direito | poder principal do avatar (visão de calor no Aurora) |
 | G | poder especial do avatar (super sopro no Aurora) |
+| B | poder supremo: arrasa um bairro inteiro (gasta 80 de energia, recarrega em 25 s) |
 | T, depois 1 a 8 | tabela de avatares e transformação |
-| M, depois 1 a 0 | quadro de missões; X abandona a atual |
+| M, depois 1 a 0 ou N | quadro de missões (N é a guerra de gangues); X abandona a atual |
 | Roda do mouse ou + / − | zoom, da primeira pessoa até bem longe |
 | I | ficha da pessoa ou do animal na mira |
 | H | lista de comandos |
@@ -55,7 +59,7 @@ Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
 ## O mundo
 
 - O chão é plano, gerado em quarteirões ao redor do herói, sem fim.
-- As cidades têm contorno irregular, centro com arranha-céus escalonados, bairros comercial e residencial e parques. As vizinhas aparecem no horizonte em versão simplificada.
+- As cidades têm contorno irregular, centro com arranha-céus escalonados, zona comercial, bairros residenciais, parques, estádio, shopping, feira, vila, área industrial, obras e um monumento. Cada país tem um marco próprio. As vizinhas aparecem no horizonte em versão simplificada.
 - Cinco países se repetem em mosaico, cada um com uma cidade e campo ao redor: Brasil, Japão, França, Egito e Estados Unidos. As cidades são fictícias e geradas, não mapas reais.
 - A partir de 520 m de altitude o jogo passa para um globo com contornos simplificados dos continentes. Ao descer, o herói cai na cidade do país mais próximo.
 
@@ -63,20 +67,22 @@ Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
 
 - Cada cidade tem mais de mil moradores fixos, gerados pela seed: famílias, casais, crianças, adolescentes, idosos, casa, trabalho ou escola, rotina e biografia. Quem aparece na rua já "estava vivendo" aquele horário.
 - O relógio do jogo anda 1 minuto por segundo real, com dia e noite.
-- Quem está por perto reage ao herói conforme a fama: encara, acena, fotografa, aplaude ou foge. A tecla I mostra nome, idade, família, o que a pessoa está fazendo, o que lembra do herói e o caminho percorrido na árvore de decisão.
+- Quem está por perto reage ao herói conforme a fama: encara, acena, fotografa, aplaude, grita ou foge. Os mais corajosos atiram pedras em vilões e gangues. A tecla I mostra nome, idade, família, o que a pessoa está fazendo, o que lembra do herói e o caminho percorrido na árvore de decisão.
 - A "inteligência" é uma árvore de comportamento escrita em código, não um modelo de IA.
 
 ## Avatares
 
-Oito formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Brasa, Colosso, Faísca, Nevasca, Basalto, Vórtice e Umbra. Cada uma muda corpo, velocidade, força, resistência e os poderes V e G.
+Oito formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Brasa, Colosso, Faísca, Nevasca, Basalto, Vórtice e Umbra. Cada uma muda corpo, velocidade, força, resistência e os poderes V, G e B.
 
 ![Tabela de avatares](docs/screenshots/31-tabela-de-avatares.jpg)
 
 ## Ameaças, fama e missões
 
-- A primeira ocorrência automática vem depois de 2 min 30 s; as seguintes, a cada 200 a 320 s, só perto de uma cidade. Há aviso antes: plantão de notícias, sirene e, no caso do monstro, tremores.
-- Vilões são moradores que ganharam poderes (Piromante, Golias, Vendaval). Há também dois monstros de 22 m (Golem e Leviatã) e a invasão de uma nave-mãe com alienígenas.
-- Seis missões de herói e quatro de vilão mudam a fama. Com fama de vilão e estrago recente, a polícia vem atrás.
+- A primeira ocorrência automática vem depois de 75 s; as seguintes, a cada 90 a 170 s, só perto de uma cidade. Há aviso antes: plantão de notícias, sirene e, no caso do monstro, tremores.
+- Vilões são moradores que ganharam poderes: Piromante, Golias, Vendaval, Aríete (investe e derruba prédios) e Espectro. Há também duas gangues que guerreiam entre si na rua, dois monstros de 22 m (Golem e Leviatã) e a invasão de uma nave-mãe com alienígenas.
+- Sete missões de herói e quatro de vilão mudam a fama.
+- A fama vai de Lenda a Terror mundial. Virar vilão exige muito estrago ou gente ferida: abaixo de -20 você é Encrenqueiro, abaixo de -45 Vilão, abaixo de -75 Terror mundial. O que quebra durante uma luta contra uma ameaça não conta contra você.
+- A polícia só vem com fama de -30 para baixo e estrago recente. Alguém chama, as viaturas chegam pelas ruas, os policiais dão voz de prisão antes de atirar e desistem se perdem você de vista.
 
 ![Nave-mãe](docs/screenshots/34-nave-mae.jpg)
 
@@ -102,21 +108,21 @@ src/ui, input, audio, save
 
 ## Estado atual
 
-Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, oito avatares, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, monstros, invasão, polícia, dez missões, som ambiente, salvamento e três níveis gráficos.
+Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, oito avatares, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, gangues, monstros, invasão, polícia de viatura, onze missões, sons de trânsito e vozes, salvamento e três níveis gráficos.
 
 **Ainda não feito:** occlusion culling; clima; semáforos; ambulância e bombeiros; árvore de habilidades; música; publicação na web.
 
 **Limitações conhecidas:**
 
-- Salvamentos da primeira versão não são aceitos. Os anteriores às novas cidades mantêm fama, avatar e horário, mas perdem a posição e a destruição.
+- Salvamentos da primeira versão não são aceitos. Os anteriores às cidades maiores mantêm fama, avatar e horário, mas perdem a posição, a destruição e as lembranças dos moradores.
 - As bordas quebradas somem ao recarregar o jogo; o buraco continua.
 - A capa atravessa paredes e objetos.
 - Missões e ameaças em andamento não são salvas.
 - Inimigos andam em linha reta e desviam pouco de prédios; não há busca de caminho.
-- A polícia ataca a pé, sem viaturas.
+- Os sons são sintetizados: as vozes são murmúrios e gritos sem palavras.
 - Depois de 600 pedaços, o escombro mais antigo desaparece.
 - A câmera desvia de prédios, mas não de escombros.
 - Pedestres não são corpos físicos: podem atravessar carros parados e entulho.
 - Interiores são só o vão da porta e os andares, sem mobília nem escadas.
 - As falas em voz alta dependem de uma voz em português instalada no computador.
-- O desempenho foi medido em uma única máquina (GPU AMD integrada): 60 FPS na qualidade média; cerca de 50 na alta.
+- O desempenho foi medido em uma única máquina (GPU AMD integrada): 60 FPS nas três qualidades no teste automático, com quedas para perto de 50 em algumas vistas do centro.
