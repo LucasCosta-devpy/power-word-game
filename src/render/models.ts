@@ -256,7 +256,7 @@ const ringY = (list: [number, number, number][]): Ring[] => list.map(([y, a, b])
 interface Beast { body: Kit; leg: Kit; hips: [number, number, number] }
 
 /** hips = [meia distância lateral, altura do quadril, meia distância entre patas]. */
-function quadruped(w: number, y: number, l: number, coat: number, o: { neck: number; head: number; ears: number; tail: number; hump?: boolean; horns?: boolean; mane?: number; spots?: boolean; legW: number; hoof: number }): Beast {
+export function quadruped(w: number, y: number, l: number, coat: number, o: { neck: number; head: number; ears: number; tail: number; hump?: boolean; horns?: boolean; mane?: number; spots?: boolean; legW: number; hoof: number }): Beast {
   const body = new Kit();
   body.loft('z', [[-l, 0.55, 0.6], [-l * 0.7, 0.95, 1], [l * 0.2, 0.9, 0.92], [l * 0.75, 1, 1.05], [l, 0.6, 0.65]].map(([z, a, b]) => ({ at: [0, y, z!], a: w * a!, b: w * 1.05 * b! })), coat, K.cloth, 14, 2.4);
   if (o.hump) blob(body, 0, y + w * 1.0, -l * 0.1, w * 0.75, coat, K.cloth, 1);

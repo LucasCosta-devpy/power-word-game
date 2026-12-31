@@ -6,6 +6,7 @@ import type { FxKind } from '../shared/protocol';
 import { craterTexture } from './textures';
 
 const MAX_PARTICLES = 3200;
+const UP = new THREE.Vector3(0, 1, 0);
 
 interface Emit {
   count: number; color: number; size: number; life: number; speed: number;
@@ -120,6 +121,9 @@ export class Effects {
   private ring = 0;
   private craters: THREE.InstancedMesh;
   private crater = 0;
+  private arms: { mesh: THREE.Group; tube: THREE.Mesh; fist: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; life: number }[] = [];
+  private armCursor = 0;
+  private span = new THREE.Vector3();
   /** Manchas de sangue no chão. */
   private stains: THREE.InstancedMesh;
   private stainCount = 0;
@@ -160,6 +164,18 @@ export class Effects {
     this.stains.count = 0;
     this.stains.frustumCulled = false;
     scene.add(this.stains);
+    const sleeve = new THREE.MeshLambertMaterial({ color: 0xd9318a });
+    const glove = new THREE.MeshLambertMaterial({ color: 0xffd23c });
+    const tubeShape = new THREE.CylinderGeometry(0.11, 0.11, 1, 8).translate(0, 0.5, 0);
+    for (let i = 0; i < 4; i++) {
+      const mesh = new THREE.Group();
+      const tube = new THREE.Mesh(tubeShape, sleeve);
+      const fist = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), glove);
+      mesh.add(tube, fist);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.arms.push({ mesh, tube, fist, from: new THREE.Vector3(), to: new THREE.Vector3(), life: 0 });
+    }
     const light = () => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), light());
     this.pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0), light());
@@ -184,6 +200,30 @@ export class Effects {
     }
     this.stains.count = Math.min(this.stainCount, 160);
     this.stains.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Braço elástico: um tubo grosso que vai até o alvo e volta. */
+  private reach(x: number, y: number, z: number, to: { x: number; y: number; z: number }) {
+    const arm = this.arms[this.armCursor++ % this.arms.length]!;
+    arm.from.set(x, y - 0.45, z);
+    arm.to.set(to.x, to.y, to.z);
+    arm.life = 0.34;
+    arm.mesh.visible = true;
+  }
+
+  private animateArms(dt: number) {
+    for (const arm of this.arms) {
+      if (arm.life <= 0) continue;
+      arm.life -= dt;
+      arm.mesh.visible = arm.life > 0;
+      const out = Math.sin(Math.PI * Math.max(0, 1 - arm.life / 0.34));
+      const d = this.span.subVectors(arm.to, arm.from);
+      const length = Math.max(0.01, d.length() * out);
+      arm.mesh.position.copy(arm.from);
+      arm.mesh.quaternion.setFromUnitVectors(UP, d.normalize());
+      arm.tube.scale.set(1, length, 1);
+      arm.fist.position.y = length;
+    }
   }
 
   private falls(form: number) {
@@ -277,6 +317,9 @@ export class Effects {
       case 'blood':
         this.soft.emit(x, y, z, { count: Math.ceil(16 * s), color: 0x8c0f14, size: 0.16, life: 0.7, speed: 2.2 * s, spread: 0.3, gravity: 16, alpha: 0.95 });
         this.stain(x, y - 0.6, z, 0.45 * s);
+        break;
+      case 'stretch':
+        if (dir) this.reach(x, y, z, dir);
         break;
       case 'splash':
         this.glow.emit(x, y, z, { count: Math.ceil(8 * s), color: 0xbfe6ff, size: 0.24, life: 0.5, speed: 3.5 * s, spread: 0.5, gravity: 14 });
@@ -436,6 +479,7 @@ export class Effects {
 
   update(dt: number, distance: (x: number, z: number) => number = () => 30) {
     this.animateOmen(dt);
+    this.animateArms(dt);
     this.animateBlast(dt, distance);
     this.soft.update(dt);
     this.glow.update(dt);

@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PLAYER_FEET } from '../src/shared/constants';
-import { FORMS, FormId } from '../src/shared/forms';
+import { AVATARS, FORMS, FormId } from '../src/shared/forms';
 import { PlayerMode, emptyInput, type InputState } from '../src/shared/protocol';
 import { Simulation } from '../src/sim/simulation';
 
@@ -42,7 +42,7 @@ describe('avatares', () => {
   });
 
   it('todos os poderes funcionam e gastam energia', async () => {
-    for (const form of FORMS) {
+    for (const form of FORMS.slice(0, AVATARS)) {
       const sim = await ready(form.id);
       sim.takeEvents();
       const from = { ...sim.player.pos };
@@ -52,7 +52,9 @@ describe('avatares', () => {
       if (form.id === FormId.Umbra) expect(Math.hypot(sim.player.pos.x - from.x, sim.player.pos.z - from.z)).toBeGreaterThan(8);
       sim.player.energy = 100;
       run(sim, 1, { breathPressed: true, ...aim });
-      expect(sim.player.energy, `${form.name} G`).toBeLessThan(80);
+      // O G do Metamorfo troca de bicho em vez de gastar energia.
+      if (form.id === FormId.Metamorfo) expect(sim.player.form.id).not.toBe(form.id);
+      else expect(sim.player.energy, `${form.name} G`).toBeLessThan(80);
       run(sim, 200, {});
       expect(sim.takeEvents().some((e) => e.t === 'fx'), form.name).toBe(true);
       expect(Number.isFinite(sim.player.pos.x + sim.player.pos.y + sim.player.pos.z)).toBe(true);

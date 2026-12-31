@@ -437,7 +437,7 @@ async function boot() {
       if (!$('missions').hidden) {
         send({ t: 'mission', id: index });
         $('missions').hidden = true;
-      } else if (index < 8) {
+      } else if (index < 10) {
         send({ t: 'form', id: index });
         $('avatars').hidden = true;
       }

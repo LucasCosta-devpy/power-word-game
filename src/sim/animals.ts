@@ -58,6 +58,19 @@ export class Animals {
     this.slots.forEach((a, i) => { if (a?.origin === origin) this.slots[i] = null; });
   }
 
+  /** O bicho que está na linha de mira, a até 30 metros. */
+  aimed(from: Vec3, dir: Vec3): AnimalKind | null {
+    let best: AnimalKind | null = null;
+    let closest = 30;
+    for (const a of this.slots) {
+      if (!a) continue;
+      const to = { x: a.x - from.x, y: a.y + 0.5 - from.y, z: a.z - from.z };
+      const d = Math.hypot(to.x, to.y, to.z);
+      if (d < closest && (to.x * dir.x + to.y * dir.y + to.z * dir.z) / d > 0.97) { closest = d; best = a.kind; }
+    }
+    return best;
+  }
+
   private sound(a: Animal) {
     const kind = a.kind === AnimalKind.Pigeon ? 'flutter' : VOICE[a.kind];
     if (kind) this.ctx.events.push({ t: 'sound', kind, x: a.x, y: a.y + 0.4, z: a.z });

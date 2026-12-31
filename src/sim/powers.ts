@@ -1,5 +1,6 @@
 /** Os poderes de cada avatar (teclas V e G). */
-import { FormId } from '../shared/forms';
+import { Beast, FORMS, FormId } from '../shared/forms';
+import { AnimalKind } from '../shared/worldgen';
 import { add, normalize, scale, sub, type Vec3 } from '../shared/math';
 import type { FxKind } from '../shared/protocol';
 import { queryBall, type SimContext } from './context';
@@ -27,7 +28,15 @@ export interface PowerHost {
   targets(from: Vec3, radius: number): Vec3[];
   knockPeople(center: Vec3, radius: number, strength: number): void;
   cataclysm(center: Vec3): void;
+  /** Espécie do bicho que está na mira, para o Metamorfo copiar. */
+  aimedAnimal(from: Vec3, dir: Vec3): AnimalKind | null;
 }
+
+/** Ordem em que o Metamorfo troca de forma. */
+const WHEEL = [FormId.Metamorfo as number, 10, 11, 12, 13, 14, 16, 15];
+const COPIES: Record<AnimalKind, number> = {
+  [AnimalKind.Dog]: 17, [AnimalKind.Cat]: 15, [AnimalKind.Pigeon]: 20, [AnimalKind.Cow]: 18, [AnimalKind.Horse]: 16, [AnimalKind.Camel]: 19,
+};
 
 interface Zone { kind: 'tornado' | 'well' | 'frost'; x: number; y: number; z: number; vx: number; vz: number; ttl: number; tick: number }
 
@@ -72,6 +81,20 @@ export class Powers {
       return end;
     }
     if (this.wait > 0) return null;
+    if (FORMS[form]?.beast !== undefined) {
+      this.maul(dir);
+      return null;
+    }
+    if (form === FormId.Elastico) {
+      if (!this.spend(5)) return null;
+      this.wait = 0.34;
+      // O braço estica até o alvo, a um quarteirão de distância.
+      const at = this.aimPoint(from, dir, 34);
+      this.fx('stretch', from, 1, at);
+      h.hit(at, 1.6, 34, 0.5);
+      h.impact(at, 1.4, 9, dir);
+      return null;
+    }
     const muzzle = add(from, scale(dir, form === FormId.Basalto ? 2 : 1));
     switch (form) {
       case FormId.Brasa:
@@ -142,6 +165,24 @@ export class Powers {
     return null;
   }
 
+  /** O ataque de cada bicho: bote, chifrada, pisão ou mordida. */
+  private maul(dir: Vec3) {
+    const h = this.host;
+    const p = h.player;
+    const { force, reach, size, beast } = p.form;
+    if (!this.spend(5)) return;
+    this.wait = 0.5;
+    const flat = normalize({ x: dir.x, y: p.mode === 2 ? dir.y : 0, z: dir.z });
+    // Salta para cima da presa.
+    const lunge = beast === Beast.Touro || beast === Beast.Cavalo ? 30 : 16;
+    p.vel.x = flat.x * lunge;
+    p.vel.z = flat.z * lunge;
+    const at = add(p.pos, scale(flat, 1.2 + reach));
+    h.impact(at, 1.1 + reach * 0.6, 5 + force * 5, flat);
+    h.hit(at, 1.4 + reach * 0.6, 14 + force * 16, 0.3);
+    if (beast === Beast.Elefante || beast === Beast.Rex || beast === Beast.Gorila) h.shockwave({ x: at.x, y: Math.max(0.6, p.pos.y - size * 0.5), z: at.z }, 2.5 + reach, 4 * force);
+  }
+
   /** B: o golpe que arrasa um bairro. Avisa antes de cair. */
   ultimate(form: FormId, from: Vec3, dir: Vec3) {
     const p = this.host.player;
@@ -165,6 +206,21 @@ export class Powers {
   secondary(form: FormId, from: Vec3, dir: Vec3) {
     const h = this.host;
     const p = h.player;
+    if (FORMS[form]?.beast !== undefined) {
+      const seen = h.aimedAnimal(from, dir);
+      let next = seen === null ? form : COPIES[seen];
+      // Sem bicho novo na mira, segue a roda.
+      if (next === form) next = WHEEL[(WHEEL.indexOf(form) + 1) % WHEEL.length]!;
+      p.transform(next);
+      return;
+    }
+    if (form === FormId.Elastico) {
+      if (this.special > 0 || !this.spend(24)) return;
+      this.special = 1.2;
+      p.launch(add(scale(dir, 46), { x: 0, y: 16, z: 0 }));
+      this.fx('stretch', p.pos, 1, add(p.pos, scale(dir, -6)));
+      return;
+    }
     if (this.special > 0 || !this.spend(form === FormId.Aurora ? 22 : 35)) return;
     this.special = form === FormId.Aurora ? 0.9 : 2;
     const feet = { x: p.pos.x, y: Math.max(0.6, p.pos.y - 0.3), z: p.pos.z };

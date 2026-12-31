@@ -1,8 +1,9 @@
 /** Modelo do herói (design original) com poses procedurais. */
 import * as THREE from 'three';
 import { PLAYER_FEET } from '../shared/constants';
-import { FORMS, type Form } from '../shared/forms';
+import { Beast, FORMS, type Form } from '../shared/forms';
 import { PlayerMode } from '../shared/protocol';
+import { buildBeast, type BeastModel } from './beast';
 import { Cape } from './cape';
 import { FIXED, K, Kit, kitMaterial, type Ring } from './kit';
 
@@ -59,6 +60,7 @@ export class Hero {
   private material = kitMaterial({ local: true, rim: 0.45 });
   private parts: THREE.Mesh[] = [];
   private rings: THREE.Object3D | null = null;
+  private beast: BeastModel | null = null;
   form: Form = FORMS[0]!;
 
   constructor(scene: THREE.Object3D) {
@@ -84,6 +86,7 @@ export class Hero {
   }
 
   setCape(choice: boolean | null) {
+    if (this.beast) return;
     this.capeChoice = choice;
     const { cape, accent } = this.form.look;
     this.cape.mesh.visible = this.wearsCape;
@@ -108,11 +111,25 @@ export class Hero {
     this.arms = [];
     this.legs = [];
     this.rings = null;
+    if (this.beast) {
+      this.beast.group.removeFromParent();
+      this.beast.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      this.beast = null;
+    }
+    // O gorila anda em pé: usa o corpo do herói, coberto de pelos.
+    const animal = form.beast !== undefined && form.beast !== Beast.Gorila;
+    this.headGroup.visible = !animal;
     this.root.scale.setScalar(form.size);
     this.body.scale.set(bulk, 1, bulk);
     this.cape.mesh.visible = this.wearsCape;
     this.cape.color = cape ?? accent;
 
+    if (animal) {
+      this.cape.mesh.visible = false;
+      this.beast = buildBeast(form.beast!, suit, this.material);
+      this.body.add(this.beast.group);
+      return;
+    }
     const part = (parent: THREE.Object3D, kit: Kit) => {
       const mesh = new THREE.Mesh(kit.build(), this.material);
       mesh.castShadow = true;
@@ -222,6 +239,7 @@ export class Hero {
 
   /** Posição de um dos olhos no mundo (lado -1 ou 1). */
   eye(side: number, out: THREE.Vector3) {
+    if (this.beast) return this.root.localToWorld(out.set(side * 0.1, this.beast.eye, 0.6));
     return this.headGroup.localToWorld(out.set(side * 0.055, 1.875 - NECK, 0.17));
   }
 
@@ -248,6 +266,19 @@ export class Hero {
     const turned = Math.atan2(Math.sin(yaw - this.lastYaw), Math.cos(yaw - this.lastYaw));
     this.lastYaw = yaw;
     if (dt > 0) this.turn += (THREE.MathUtils.clamp(turned / dt, -6, 6) - this.turn) * Math.min(1, dt * 6);
+
+    if (this.beast) {
+      const air = mode === PlayerMode.Flying || mode === PlayerMode.Air;
+      this.phase += horizontal * dt * (this.form.size > 1.2 ? 0.8 : 1.6 / Math.max(0.5, this.beast.eye));
+      this.beast.animate(horizontal, this.phase, time, air, punch);
+      this.root.position.set(position.x, position.y - PLAYER_FEET, position.z);
+      this.root.rotation.y = yaw;
+      const pitch = mode === PlayerMode.Flying ? THREE.MathUtils.clamp(-Math.atan2(velocity.y, horizontal + 8), -0.8, 0.8) : 0;
+      this.tilt.rotation.set(this.spring('lean').to(pitch, dt, 55, 0.9), 0, this.spring('roll').to(THREE.MathUtils.clamp(this.turn * Math.min(horizontal, 30) * 0.008, -0.5, 0.5), dt, 45, 0.85));
+      this.body.scale.set(1, 1, 1);
+      this.root.updateWorldMatrix(true, true);
+      return;
+    }
 
     let lean = 0;
     let roll = 0;

@@ -142,6 +142,7 @@ export class Simulation {
       player: this.player, debris: this.debris, vehicles: this.vehicles, props: this.props, shots: this.shots,
       beam: (from, dir) => this.beam(from, dir),
       cataclysm: (at) => { this.blast = { x: at.x, z: at.z, radius: 0, walls: 0 }; },
+      aimedAnimal: (from, dir) => this.animals.aimed(from, dir),
       breath: (from, dir) => this.breath(from, dir),
       shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       impact: (c, r, p, d) => this.impact(c, r, p, d),

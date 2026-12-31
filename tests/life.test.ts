@@ -112,3 +112,38 @@ describe('vida da cidade', () => {
     expect(sim.pedestrians.grab(sim.pedestrians.slots.indexOf(trapped))).toBe(!trapped.minor);
   }, 120_000);
 });
+
+describe('avatares novos', () => {
+  const aim = { aimOrigin: { x: 30, y: 2, z: 20 }, aimDir: { x: 0, y: 0, z: 1 } };
+  const input = async (sim: Simulation, extra: object) => {
+    sim.setInput({ ...(await import('../src/shared/protocol')).emptyInput(), ...aim, ...extra });
+    run(sim, 1);
+  };
+
+  it('a Mola estica o braço até um alvo distante e se lança como estilingue', async () => {
+    const sim = await create();
+    sim.player.teleport({ x: 30, y: PLAYER_FEET + 0.05, z: 20 });
+    run(sim, 30);
+    sim.player.transform(8);
+    await input(sim, { beamHeld: true });
+    expect(events.some((e) => e.t === 'fx' && e.kind === 'stretch')).toBe(true);
+    await input(sim, { breathPressed: true });
+    run(sim, 20);
+    expect(Math.hypot(sim.player.vel.x, sim.player.vel.z)).toBeGreaterThan(20);
+  }, 60_000);
+
+  it('o Metamorfo gira pelos bichos e cada um tem o próprio jeito', async () => {
+    const sim = await create();
+    sim.player.transform(9);
+    const seen = new Set<string>([sim.player.form.name]);
+    for (let i = 0; i < 7; i++) {
+      run(sim, 70);
+      await input(sim, { breathPressed: true });
+      seen.add(sim.player.form.name);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(7);
+    run(sim, 70);
+    sim.player.transform(11);
+    expect(sim.player.form.flies).toBe(true);
+  }, 60_000);
+});

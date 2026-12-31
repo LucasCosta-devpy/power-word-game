@@ -35,7 +35,7 @@ export const emptyInput = (): InputState => ({
 });
 
 export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath'
-  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova' | 'splash' | 'blood';
+  | 'fire' | 'ice' | 'zap' | 'lightning' | 'tornado' | 'portal' | 'rock' | 'dark' | 'siren' | 'roar' | 'cheer' | 'scream' | 'omen' | 'nova' | 'splash' | 'blood' | 'stretch';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =

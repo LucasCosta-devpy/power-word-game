@@ -1,5 +1,9 @@
 /** Os avatares do Núcleo Prisma: aparência, atributos e poderes de cada um. */
-export const enum FormId { Aurora, Brasa, Colosso, Faisca, Nevasca, Basalto, Vortice, Umbra }
+export const enum FormId { Aurora, Brasa, Colosso, Faisca, Nevasca, Basalto, Vortice, Umbra, Elastico, Metamorfo }
+/** Bichos em que o Metamorfo se transforma. */
+export const enum Beast { Gorila, Lobo, Aguia, Touro, Elefante, Rex, Gato, Cavalo, Cachorro, Vaca, Camelo, Pombo }
+/** Quantos avatares aparecem na tabela; os demais são as formas do Metamorfo. */
+export const AVATARS = 10;
 
 export type Extra = 'emblem' | 'flame' | 'giant' | 'bolts' | 'ice' | 'rock' | 'wind' | 'shadow' | 'alien' | 'police' | 'none';
 
@@ -22,6 +26,8 @@ export interface Form {
   /** Força, velocidade e defesa, de 1 a 5, para a tabela. */
   stats: [number, number, number];
   look: { suit: number; dark: number; accent: number; skin: number; hair: number; cape: number | null; bulk: number; extra: Extra };
+  /** Presente nas formas animais. */
+  beast?: Beast;
 }
 
 export const FORMS: Form[] = [
@@ -65,4 +71,34 @@ export const FORMS: Form[] = [
     speed: 1.1, fly: 1, jump: 1.2, reach: 1.1, force: 1.2, armor: 0.7, size: 1.05, primary: 'Teleporte', secondary: 'Poço de gravidade', ultimate: 'Buraco negro', stats: [4, 3, 3],
     look: { suit: 0x1d1630, dark: 0x100c1c, accent: 0xb46bff, skin: 0x6a5a8a, hair: 0x100c1c, cape: 0x2a1648, bulk: 1, extra: 'shadow' },
   },
+  {
+    id: FormId.Elastico, name: 'Mola', title: 'Borracha viva: os braços cruzam o quarteirão', color: 0xff4fa0, flies: false,
+    speed: 1.2, fly: 1, jump: 2.6, reach: 1.5, force: 1.1, armor: 0.5, size: 1, primary: 'Soco esticado', secondary: 'Estilingue', ultimate: 'Chicotada total', stats: [3, 4, 4],
+    look: { suit: 0xd9318a, dark: 0x7a1c52, accent: 0xffd23c, skin: 0xd59a70, hair: 0x2a1a3a, cape: null, bulk: 0.9, extra: 'emblem' },
+  },
 ];
+
+/** Uma forma animal do Metamorfo. */
+function beast(id: number, kind: Beast, name: string, o: Partial<Form> & { coat: number }): Form {
+  return {
+    id, name: `Metamorfo ${name}`, title: `Agora você é ${name.toLowerCase()}`, color: 0x6ee05a, flies: false,
+    speed: 1, fly: 1, jump: 1.2, reach: 1, force: 1, armor: 0.8, size: 1, primary: 'Ataque selvagem', secondary: 'Virar outro bicho', ultimate: 'Estouro da manada', stats: [4, 4, 4], beast: kind,
+    look: { suit: o.coat, dark: o.coat, accent: 0x6ee05a, skin: o.coat, hair: o.coat, cape: null, bulk: 1, extra: 'none' }, ...o,
+  };
+}
+
+FORMS.push(
+  // O primeiro é o que aparece na tabela de avatares.
+  { ...beast(FormId.Metamorfo, Beast.Gorila, 'Gorila', { coat: 0x26262c, size: 1.55, force: 2.4, reach: 1.8, armor: 0.45, jump: 1.8 }), look: { suit: 0x26262c, dark: 0x1b1b20, accent: 0x4a4a52, skin: 0x3c3a40, hair: 0x17171a, cape: null, bulk: 1.55, extra: 'none' }, title: 'Vira qualquer bicho; comece de gorila', stats: [5, 3, 4] },
+  beast(10, Beast.Lobo, 'Lobo', { coat: 0x6d717a, speed: 2.4, jump: 1.6 }),
+  beast(11, Beast.Aguia, 'Águia', { coat: 0x5a3d26, flies: true, fly: 1.4, armor: 1 }),
+  beast(12, Beast.Touro, 'Touro', { coat: 0x3a2418, speed: 2, force: 2.2, reach: 1.5, armor: 0.45 }),
+  beast(13, Beast.Elefante, 'Elefante', { coat: 0x8d8f96, speed: 1.2, force: 3, reach: 2.6, armor: 0.3, jump: 0.8 }),
+  beast(14, Beast.Rex, 'Tiranossauro', { coat: 0x4f6b35, speed: 1.6, force: 3.2, reach: 2.8, armor: 0.3 }),
+  beast(15, Beast.Gato, 'Gato', { coat: 0xe09a4a, speed: 1.6, jump: 2.4, force: 0.4, reach: 0.6, armor: 1 }),
+  beast(16, Beast.Cavalo, 'Cavalo', { coat: 0x8a5430, speed: 3, jump: 1.7, force: 1.4 }),
+  beast(17, Beast.Cachorro, 'Cachorro', { coat: 0xc98d4f, speed: 1.9, jump: 1.5, force: 0.7 }),
+  beast(18, Beast.Vaca, 'Vaca', { coat: 0xf2efe8, force: 1.4, armor: 0.6 }),
+  beast(19, Beast.Camelo, 'Camelo', { coat: 0xcba26b, speed: 1.7, armor: 0.6 }),
+  beast(20, Beast.Pombo, 'Pombo', { coat: 0x8b96a8, flies: true, fly: 0.8, force: 0.2, reach: 0.5, armor: 1 }),
+);

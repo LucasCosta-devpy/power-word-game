@@ -54,6 +54,8 @@ export class Player {
   punchAnim = 0;
   hint = Hint.None;
   turbo = false;
+  /** Segundos em que o embalo do estilingue manda mais que os pés. */
+  private launched = 0;
   /** Nadando: anda devagar. */
   wading = false;
   beaming = false;
@@ -100,6 +102,13 @@ export class Player {
     this.ctx.events.push({ t: 'fx', kind: 'portal', x: this.pos.x, y: this.pos.y, z: this.pos.z, s: form.size });
     this.ctx.events.push({ t: 'toast', text: `${form.name}: ${form.title}` });
     this.host.notifyPower(this.pos, 26);
+  }
+
+  /** Arremessa o próprio herói (estilingue). */
+  launch(velocity: Vec3) {
+    this.vel = { ...velocity };
+    this.mode = PlayerMode.Air;
+    this.launched = 1;
   }
 
   hurt(amount: number) {
@@ -387,7 +396,8 @@ export class Player {
       const gear = Math.min(input.boost, 2.5);
       const speed = (this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) * gear : (input.sprint ? RUN * gear : WALK) * this.form.speed) * (this.wading ? 0.45 : 1);
       if (this.turbo && wl > 0.1) this.energy = Math.max(0, this.energy - (input.sprint ? 14 : 11) * dt);
-      const k = 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
+      this.launched = grounded && this.vel.y <= 0 ? 0 : this.launched - dt;
+      const k = this.launched > 0 ? 0 : 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);
       this.vel.z = lerp(this.vel.z, wz * speed, k);
       this.vel.y = Math.max(-60, this.vel.y - GRAVITY * dt);

@@ -3,7 +3,7 @@ import { MAX_THREATS, blockIndex } from '../shared/constants';
 import { H, Hint, PlayerMode, THREATS_AT, THREAT_STRIDE, type Card } from '../shared/protocol';
 import { THREATS, type ThreatKind } from '../shared/threats';
 import type { OrbitInfo } from '../render/orbit';
-import { FORMS } from '../shared/forms';
+import { AVATARS, FORMS } from '../shared/forms';
 import { MISSIONS } from '../shared/missions';
 import { THEMES } from '../shared/themes';
 import { isCity, nearbyCities, terrainOf, themeAt } from '../shared/worldgen';
@@ -219,13 +219,13 @@ export class Hud {
   /** A tabela de avatares, montada uma vez. */
   buildAvatars() {
     const grid = $('avatar-grid');
-    FORMS.forEach((f, i) => {
+    FORMS.slice(0, AVATARS).forEach((f, i) => {
       const card = document.createElement('div');
       card.className = 'avatar';
       card.style.setProperty('--c', `#${f.color.toString(16).padStart(6, '0')}`);
       const bar = (label: string, v: number) => `<p class="stat"><span>${label}</span><em>${'■'.repeat(v)}<s>${'■'.repeat(5 - v)}</s></em></p>`;
       // Conteúdo fixo do próprio jogo.
-      card.innerHTML = `<kbd>${i + 1}</kbd><strong>${f.name}</strong><small>${f.title}</small>${bar('Força', f.stats[0])}${bar('Velocidade', f.stats[1])}${bar('Defesa', f.stats[2])}<p><b>V</b> ${f.primary}</p><p><b>G</b> ${f.secondary}</p><p><b>B</b> ${f.ultimate}</p><p class="fly">${f.flies ? 'Voa' : 'Não voa'}</p>`;
+      card.innerHTML = `<kbd>${(i + 1) % 10}</kbd><strong>${f.name}</strong><small>${f.title}</small>${bar('Força', f.stats[0])}${bar('Velocidade', f.stats[1])}${bar('Defesa', f.stats[2])}<p><b>V</b> ${f.primary}</p><p><b>G</b> ${f.secondary}</p><p><b>B</b> ${f.ultimate}</p><p class="fly">${f.flies ? 'Voa' : 'Não voa'}</p>`;
       grid.append(card);
     });
   }
