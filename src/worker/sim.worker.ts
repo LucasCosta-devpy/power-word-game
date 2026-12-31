@@ -62,6 +62,9 @@ scope.onmessage = async (e) => {
       case 'save':
         if (sim) scope.postMessage({ t: 'save', data: sim.serialize() });
         break;
+      case 'inspect':
+        sim?.inspect(msg.target, msg.slot);
+        break;
       case 'travel':
         sim?.travel(msg.to);
         break;

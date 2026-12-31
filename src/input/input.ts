@@ -3,6 +3,8 @@ import { emptyInput, type InputState } from '../shared/protocol';
 import type { Vec3 } from '../shared/math';
 
 const DOUBLE_TAP_MS = 300;
+/** Distâncias de câmera (multiplicadores). Zero é primeira pessoa. */
+const ZOOMS = [0, 0.4, 0.65, 1, 1.5, 2.2, 3.2, 4.5, 6.5];
 
 export class Input {
   yaw = Math.PI;
@@ -14,6 +16,15 @@ export class Input {
   private beam = false;
   private edges = emptyInput();
   private lastSpace = 0;
+  private zoomStep = 3;
+
+  get zoom() {
+    return ZOOMS[this.zoomStep]!;
+  }
+
+  zoomBy(steps: number) {
+    this.zoomStep = Math.max(0, Math.min(ZOOMS.length - 1, this.zoomStep + steps));
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -32,9 +43,14 @@ export class Input {
       if (e.code === 'KeyQ') this.edges.slamPressed = true;
       if (e.code === 'KeyR') this.edges.speedPressed = true;
       if (e.code === 'KeyG') this.edges.breathPressed = true;
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') this.zoomBy(-1);
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.zoomBy(1);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.clear());
+    window.addEventListener('wheel', (e) => {
+      if (this.enabled && document.pointerLockElement === canvas) this.zoomBy(Math.sign(e.deltaY));
+    }, { passive: true });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('mousedown', (e) => {
       if (this.enabled && e.button === 2) this.beam = true;

@@ -9,6 +9,7 @@ import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
   PEDS_AT, PED_STRIDE, SNAPSHOT_LENGTH, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
+import { findPerson, fullName } from './shared/society';
 import { isCity } from './shared/worldgen';
 import { Hud } from './ui/hud';
 import './style.css';
@@ -37,6 +38,48 @@ const events: SimEvent[] = [];
 /** Mergulho de volta do espaço: destino e tempo já decorrido. */
 let diving: { x: number; z: number; time: number } | null = null;
 let flash = 0;
+let seed = DEFAULT_SEED;
+/** Ser vivo na mira e ficha aberta. */
+let aimed: { target: 'ped' | 'animal'; slot: number } | null = null;
+let inspecting = false;
+let askTimer = 0;
+const probe = new THREE.Vector3();
+
+/** Acha quem está mais perto do centro da tela, até uns 25 m. */
+function findAimed(s: Float32Array) {
+  let best: typeof aimed = null;
+  let bestScore = 0.09;
+  const camera = view.camera.position;
+  const consider = (target: 'ped' | 'animal', slot: number, x: number, y: number, z: number) => {
+    probe.set(x, y, z).sub(camera);
+    const distance = probe.length();
+    if (distance > 30 || distance < 0.5) return;
+    const angle = probe.angleTo(view.aim) + distance * 0.0007;
+    if (angle < bestScore) { bestScore = angle; best = { target, slot }; }
+  };
+  for (let at = PEDS_AT, i = 0; at < ANIMALS_AT; at += PED_STRIDE, i++) if (s[at]) consider('ped', i, s[at + 1]!, 1.2, s[at + 3]!);
+  for (let at = ANIMALS_AT, i = 0; at < FALLEN_AT; at += ANIMAL_STRIDE, i++) if (s[at]) consider('animal', i, s[at + 2]!, s[at + 3]! + 0.3, s[at + 4]!);
+  return best as typeof aimed;
+}
+
+function updateInspection(s: Float32Array, dt: number) {
+  const found = findAimed(s);
+  if (found) aimed = found;
+  let text: string | null = null;
+  const at = found?.target === 'ped' ? PEDS_AT + found.slot * PED_STRIDE : 0;
+  if (at && s[at]) {
+    const person = findPerson(seed, s[at + 6]!);
+    if (person) text = `${fullName(person)}, ${person.age}${inspecting ? '' : ' · I'}`;
+  }
+  const screen = { x: 0, y: 0 };
+  if (text && view.projectPed(found!.slot, s, screen)) hud.updateTag(text, screen.x, screen.y - 6);
+  else hud.updateTag(null);
+  askTimer -= dt;
+  if (inspecting && aimed && askTimer <= 0) {
+    askTimer = 0.5;
+    send({ t: 'inspect', ...aimed });
+  }
+}
 
 const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
 
@@ -74,7 +117,7 @@ async function load(save: SaveData | null) {
   $('menu-buttons').hidden = true;
   $('loading').hidden = false;
   setLoading(0.02, 'Iniciando a simulação…');
-  const seed = save?.seed ?? DEFAULT_SEED;
+  seed = save?.seed ?? DEFAULT_SEED;
 
   let simProgress = 0;
   let renderProgress = 0;
@@ -182,6 +225,7 @@ function frame(now: number) {
       const at = PEDS_AT + e.ped * PED_STRIDE;
       sfx.say(e.text, e.voice, curr[at + 1]!, curr[at + 3]!);
     } else if (e.t === 'toast') hud.toast(e.text);
+    else if (e.t === 'card') hud.showCard(e.card);
     else if (e.t === 'fx') sfx.play(e.kind, e.x, e.y, e.z);
     else if (e.t === 'sound') sfx.animal(e.kind, e.x, e.y, e.z);
   }
@@ -209,7 +253,7 @@ function frame(now: number) {
     hud.updateOrbit(view.orbit.active ? view.orbit.info : null);
     sfx.silence();
   } else {
-    view.render(s, input.yaw, input.pitch, time, playing ? dt : 0);
+    view.render(s, input.yaw, input.pitch, time, playing ? dt : 0, input.zoom);
     if (playing && keys) send({ t: 'input', input: diving ? emptyInput() : keys });
     hud.updateOrbit(null);
   }
@@ -227,6 +271,8 @@ function frame(now: number) {
   hud.updateBubbles(time, (ped, out) => view.projectPed(ped, s, out));
   const [x, z] = [s[H.px]!, s[H.pz]!];
   hud.updateWorld(x, z, input.yaw);
+  hud.updateStatus(s[H.hour]!, s[H.fame]!);
+  updateInspection(s, dt);
   let people = 0;
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
   const camera = view.camera.position;
@@ -308,6 +354,13 @@ async function boot() {
   });
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyP') hud.togglePerf();
+    if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
+    if (e.code === 'KeyI' && playing) {
+      inspecting = !inspecting;
+      $('card').hidden = !inspecting;
+      askTimer = 0;
+      if (inspecting) $('card').replaceChildren(document.createTextNode('Mire em uma pessoa ou animal.'));
+    }
     // Com o ponteiro travado, o próprio navegador usa o Esc para soltá-lo.
     if (e.code === 'Escape' && playing && !document.pointerLockElement) pause();
   });
@@ -321,6 +374,7 @@ if (import.meta.env.DEV) {
       look: (yaw: number, pitch: number) => { input.yaw = yaw; input.pitch = pitch; },
       teleport: (x: number, y: number, z: number) => send({ t: 'debug', teleport: new THREE.Vector3(x, y, z) }),
       orbit: () => view.orbit.active && { theme: view.orbit.info.theme, km: view.orbit.info.altitudeKm, canLand: view.orbit.info.canLand },
+      zoom: (steps: number) => input.zoomBy(steps),
       state: () => curr && { x: curr[H.px]!, y: curr[H.py]!, z: curr[H.pz]!, mode: curr[H.mode]!, holding: curr[H.holding]!, debris: curr[H.debris]!, simMs: curr[H.simMs]!, fps, yaw: input.yaw },
     },
   });

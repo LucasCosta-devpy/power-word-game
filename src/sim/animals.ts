@@ -1,7 +1,8 @@
 /** Bichos: cães (alguns de coleira), gatos, pombos e animais de fazenda. Nunca se ferem, só fogem. */
 import { MAX_ANIMALS } from '../shared/constants';
 import { clamp, lerpAngle, type Vec3 } from '../shared/math';
-import { AnimalState, type SoundKind } from '../shared/protocol';
+import { AnimalState, type Card, type SoundKind } from '../shared/protocol';
+import { findPerson, fullName } from '../shared/society';
 import { AnimalKind, type BlockDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Pedestrians } from './pedestrians';
@@ -26,6 +27,11 @@ const WALK: Record<AnimalKind, number> = {
 const VOICE: Partial<Record<AnimalKind, SoundKind>> = {
   [AnimalKind.Dog]: 'bark', [AnimalKind.Cat]: 'meow', [AnimalKind.Cow]: 'moo', [AnimalKind.Horse]: 'neigh',
 };
+const SPECIES: Record<AnimalKind, string> = {
+  [AnimalKind.Dog]: 'Cachorro', [AnimalKind.Cat]: 'Gato', [AnimalKind.Pigeon]: 'Pombo',
+  [AnimalKind.Cow]: 'Vaca', [AnimalKind.Horse]: 'Cavalo', [AnimalKind.Camel]: 'Camelo',
+};
+const PET_NAMES = ['Paçoca', 'Thor', 'Mel', 'Bidu', 'Luna', 'Pipoca', 'Nina', 'Faísca', 'Bolinha', 'Zeca', 'Amora', 'Rex', 'Mimosa', 'Trovão', 'Jujuba'];
 const SHY: Partial<Record<AnimalKind, number>> = { [AnimalKind.Cat]: 3, [AnimalKind.Pigeon]: 5 };
 
 export class Animals {
@@ -123,5 +129,27 @@ export class Animals {
         a.timer = rng.range(2, 8);
       }
     }
+  }
+
+  describe(slot: number): Card | null {
+    const a = this.slots[slot];
+    if (!a) return null;
+    const owner = a.owner ? this.people.find(a.owner) : null;
+    const who = owner ? findPerson(this.people.worldSeed, owner.person) : null;
+    const name = who?.pet ?? PET_NAMES[(a.uid * 7) % PET_NAMES.length]!;
+    const age = 1 + ((a.uid * 5) % 12);
+    const fleeing = a.state === AnimalState.Flee || a.state === AnimalState.Fly;
+    const path = ['Instinto', ...(fleeing ? ['Há perigo?', 'Fugir'] : who ? ['Tem dono por perto?', 'Seguir o dono'] : a.state === AnimalState.Walk ? ['Está calmo', 'Explorar o território'] : ['Está calmo', 'Descansar'])];
+    return {
+      uid: a.uid,
+      title: name,
+      subtitle: `${SPECIES[a.kind]} · ${age} ${age === 1 ? 'ano' : 'anos'}`,
+      now: fleeing ? 'Fugindo assustado' : who ? `Passeando com ${fullName(who)}` : a.state === AnimalState.Walk ? 'Explorando' : 'Parado, observando',
+      thought: fleeing ? '!!!' : who ? `${who.first} é a melhor pessoa do mundo.` : a.kind === AnimalKind.Pigeon ? 'Migalha?' : 'Que cheiro é esse?',
+      path,
+      family: who ? [{ relation: who.gender ? 'Dono' : 'Dona', name: fullName(who), age: who.age }] : [],
+      story: [who ? `Foi adotado por ${fullName(who)} ainda filhote.` : 'Cresceu por estas ruas e conhece cada canto.'],
+      memory: [],
+    };
   }
 }

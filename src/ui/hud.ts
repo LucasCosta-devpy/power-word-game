@@ -1,6 +1,6 @@
 /** HUD em DOM: barras, poderes, dicas, balões de fala e medidor de desempenho. */
 import { blockIndex } from '../shared/constants';
-import { H, Hint, PlayerMode } from '../shared/protocol';
+import { H, Hint, PlayerMode, type Card } from '../shared/protocol';
 import type { OrbitInfo } from '../render/orbit';
 import { THEMES } from '../shared/themes';
 import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
@@ -132,6 +132,53 @@ export class Hud {
     el.hidden = !show;
     if (show) el.textContent = `${Math.round(speed * 3.6)} km/h · ${Math.round(altitude)} m${speed > 90 ? ' · SUPERSÔNICO' : ''}`;
     $('power-speed').classList.toggle('on', turbo);
+  }
+
+  /** Relógio e reputação. */
+  updateStatus(hour: number, fame: number) {
+    const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}`;
+    $('clock').textContent = `${hour >= 6 && hour < 18.5 ? '☀' : '☾'} ${clock}`;
+    const title = fame >= 70 ? 'Lenda' : fame >= 35 ? 'Herói' : fame >= 10 ? 'Justiceiro' : fame > -10 ? 'Desconhecido' : fame > -35 ? 'Encrenqueiro' : fame > -70 ? 'Vilão' : 'Terror mundial';
+    const el = $('fame');
+    el.textContent = `${title} (${Math.round(fame)})`;
+    el.className = fame >= 10 ? 'good' : fame <= -10 ? 'bad' : '';
+  }
+
+  /** Nome de quem está na mira. */
+  updateTag(text: string | null, x = 0, y = 0) {
+    const el = $('tag');
+    el.hidden = !text;
+    if (!text) return;
+    if (el.textContent !== text) el.textContent = text;
+    el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+  }
+
+  /** Ficha do ser vivo observado. */
+  showCard(card: Card | null) {
+    const el = $('card');
+    if (!card) return;
+    const line = (tag: string, text: string, cls = '') => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      if (cls) node.className = cls;
+      return node;
+    };
+    const nodes: HTMLElement[] = [line('h3', card.title), line('p', card.subtitle, 'sub'), line('h4', 'Agora'), line('p', card.now), line('p', `“${card.thought}”`, 'thought')];
+    if (card.path.length) {
+      nodes.push(line('h4', 'Árvore de decisão'));
+      card.path.forEach((step, i) => nodes.push(line('p', `${'   '.repeat(i)}${i ? '└ ' : ''}${step}`, i === card.path.length - 1 ? 'tree chosen' : 'tree')));
+    }
+    if (card.family.length) {
+      nodes.push(line('h4', 'Família'));
+      for (const f of card.family) nodes.push(line('p', `${f.relation}: ${f.name}, ${f.age}`));
+    }
+    nodes.push(line('h4', 'História'));
+    for (const s of card.story) nodes.push(line('p', s));
+    if (card.memory.length) {
+      nodes.push(line('h4', 'Lembra de você'));
+      for (const m of card.memory) nodes.push(line('p', m));
+    }
+    el.replaceChildren(...nodes);
   }
 
   /** Painel e rótulos do globo. Passe null para escondê-los. */

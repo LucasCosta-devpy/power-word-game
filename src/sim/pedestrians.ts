@@ -2,11 +2,14 @@
  * Pessoas. Não são corpos físicos: caminham, conversam, sentam, vendem,
  * correm, percebem o que acontece ao redor e reagem conforme a personalidade.
  */
-import { MAX_PEDS, PITCH } from '../shared/constants';
+import { MACRO, MAX_PEDS, PITCH } from '../shared/constants';
 import { clamp, lerpAngle, type Vec3 } from '../shared/math';
-import { PedState } from '../shared/protocol';
-import { THEMES } from '../shared/themes';
-import { PropType, isCity, sidewalkCorner, themeAt, type BlockDef } from '../shared/worldgen';
+import { Gesture, PedState, type Card } from '../shared/protocol';
+import {
+  ageGroup, biography, cityPopulation, findPerson, fullName, presentAt, relatives, routine, cityOfPerson, type Person,
+} from '../shared/society';
+import { decide, seesHero, type Percept } from './brain';
+import { PropType, isCity, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 
 export type Danger = 'explosion' | 'destruction' | 'power';
@@ -35,6 +38,17 @@ export interface Ped {
   talk: number;
   line: number;
   topic: number;
+  /** Identidade do morador (ver shared/society). */
+  person: number;
+  gesture: Gesture;
+  gestureTime: number;
+  /** Intervalo antes de reagir ao herói de novo. */
+  noticed: number;
+  /** Uid de quem acompanha (pai, mãe ou par). */
+  follow: number;
+  action: string;
+  thought: string;
+  path: string[];
 }
 
 const LINES = {
@@ -60,14 +74,51 @@ export class Pedestrians {
   private nextUid = 1;
   private sayCooldown = 0;
   onDogWalker: (origin: number, owner: number, x: number, z: number) => void = () => {};
+  onHurtByPlayer: () => void = () => {};
+  /** O que cada morador lembra do herói. */
+  private memories = new Map<number, string[]>();
+  private holding = false;
+  get worldSeed() { return this.seed; }
 
-  constructor(private ctx: SimContext) {}
+  constructor(private ctx: SimContext, private seed: number, private hour: () => number, private fame: () => number) {}
+
+  remember(person: number, text: string) {
+    const h = this.hour();
+    const stamp = `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
+    const list = this.memories.get(person) ?? [];
+    if (list.some((m) => m.endsWith(text))) return;
+    list.push(`${stamp} · ${text}`);
+    if (list.length > 6) list.shift();
+    this.memories.set(person, list);
+    if (this.memories.size > 200) this.memories.delete(this.memories.keys().next().value!);
+  }
+
+  savedMemories(): [number, string[]][] {
+    return [...this.memories].map(([id, list]) => [id, [...list]]);
+  }
+
+  loadMemories(saved: [number, string[]][]) {
+    this.memories = new Map(saved.slice(-200).filter((m) => Array.isArray(m) && Array.isArray(m[1])));
+  }
 
   get list(): Ped[] {
     return this.slots.filter((p): p is Ped => p !== null);
   }
 
-  add(origin: number, x: number, z: number, habit: PedState, yaw = 0): Ped | null {
+  private isActive(person: number) {
+    return this.slots.some((p) => p?.person === person);
+  }
+
+  /** Morador qualquer da cidade daquela região que ainda não está na tela. */
+  private stranger(x: number, z: number): Person {
+    const city = cityPopulation(this.seed, Math.floor((Math.floor(x / PITCH) + MACRO / 2) / MACRO), Math.floor((Math.floor(z / PITCH) + MACRO / 2) / MACRO));
+    for (let tries = 0; ; tries++) {
+      const p = city.people[this.ctx.rng.int(0, city.people.length - 1)]!;
+      if (tries > 20 || (p.age > 17 && !this.isActive(p.id))) return p;
+    }
+  }
+
+  add(origin: number, x: number, z: number, habit: PedState, yaw = 0, person?: Person): Ped | null {
     const slot = this.slots.indexOf(null);
     if (slot < 0) return null;
     const { rng } = this.ctx;
@@ -76,7 +127,12 @@ export class Pedestrians {
       i: Math.floor(x / PITCH), j: Math.floor(z / PITCH), corner: rng.int(0, 3), dir: rng.chance(0.5) ? 1 : -1,
       bravery: rng.next(), curiosity: rng.next(), danger: null, pending: null, knockX: 0, knockZ: 0, detour: 0,
       partner: 0, talk: rng.range(0, 4), line: 0, topic: 0,
+      person: 0, gesture: Gesture.None, gestureTime: 0, noticed: rng.range(0, 3), follow: 0, action: '', thought: '', path: [],
     };
+    const who = person ?? this.stranger(x, z);
+    ped.person = who.id;
+    ped.bravery = who.bravery;
+    ped.curiosity = who.curiosity;
     this.slots[slot] = ped;
     return ped;
   }
@@ -87,22 +143,46 @@ export class Pedestrians {
     const cx = def.i * PITCH + PITCH / 2;
     const cz = def.j * PITCH + PITCH / 2;
     const open = def.kind === 'praca' || def.kind === 'parque';
-    let left = def.people;
+    // Moradores que a rotina coloca neste quarteirão agora; o resto é quem passa a caminho de algum lugar.
+    const city = cityPopulation(this.seed, Math.floor((def.i + MACRO / 2) / MACRO), Math.floor((def.j + MACRO / 2) / MACRO));
+    const hour = this.hour();
+    const night = hour < 6 || hour >= 22;
+    let left = night ? Math.ceil(def.people * 0.45) : def.people;
+    const here = (presentAt(city, this.seed, hour).get(def.key) ?? []).map((i) => city.people[i]!);
+    // Começa de um ponto qualquer da lista para não repetir sempre os mesmos.
+    const from = here.length ? rng.int(0, here.length - 1) : 0;
+    const queue = here.slice(from).concat(here.slice(0, from)).filter((p) => !this.isActive(p.id));
+    const next = () => {
+      for (let p = queue.shift(); p; p = queue.shift()) if (!this.isActive(p.id)) return p;
+      return this.stranger(def.i * PITCH, def.j * PITCH);
+    };
     const spot = () => {
-      if (open) return { x: cx + rng.range(-9, 9), z: cz + rng.range(-9, 9) };
+      // Em volta do chafariz, nunca dentro dele.
+      if (open) {
+        const a = rng.range(0, Math.PI * 2);
+        const r = rng.range(5.8, 10);
+        return { x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r };
+      }
       const c = rng.int(0, 3);
       const a = sidewalkCorner(def.i, def.j, c);
       const b = sidewalkCorner(def.i, def.j, c + 1);
       const t = rng.range(0.1, 0.9);
       return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
     };
-    const add = (x: number, z: number, habit: PedState, yaw?: number) => {
+    const grown = () => {
+      for (let tries = 0; tries < 8; tries++) {
+        const p = next();
+        if (p.age > 17) return p;
+      }
+      return this.stranger(def.i * PITCH, def.j * PITCH);
+    };
+    const add = (x: number, z: number, habit: PedState, yaw?: number, who: Person = next()) => {
       left--;
-      return this.add(def.key, x, z, habit, yaw);
+      return this.add(def.key, x, z, habit, yaw, who);
     };
 
     for (const p of def.props) {
-      if (p.type === PropType.Cart) add(p.x - Math.sin(p.yaw) * 1.1, p.z - Math.cos(p.yaw) * 1.1, PedState.Vendor, p.yaw);
+      if (p.type === PropType.Cart) add(p.x - Math.sin(p.yaw) * 1.1, p.z - Math.cos(p.yaw) * 1.1, PedState.Vendor, p.yaw, grown());
       else if (p.type === PropType.Bench && left > 0 && rng.chance(0.65)) {
         const side = rng.chance(0.5) ? 0.45 : -0.45;
         add(p.x + Math.cos(p.yaw) * side, p.z - Math.sin(p.yaw) * side, PedState.Sit, p.yaw);
@@ -110,16 +190,28 @@ export class Pedestrians {
     }
     for (let pairs = Math.ceil(def.people * 0.16); pairs > 0 && left >= 2; pairs--) {
       const s = spot();
-      const a = add(s.x - 0.6, s.z, PedState.Chat, Math.PI / 2);
-      const b = add(s.x + 0.6, s.z, PedState.Chat, -Math.PI / 2);
+      const first = next();
+      // Conversa entre parentes quando dá; senão, entre conhecidos.
+      const kin = first.partner ?? first.parents[0] ?? first.children[0];
+      const second = kin !== undefined && kin !== null && !this.isActive(city.people[kin]!.id) && city.people[kin] !== first ? city.people[kin]! : next();
+      const a = add(s.x - 0.6, s.z, PedState.Chat, Math.PI / 2, first);
+      const b = add(s.x + 0.6, s.z, PedState.Chat, -Math.PI / 2, second);
       if (a && b) { a.partner = b.uid; b.partner = a.uid; }
     }
     if (left > 2 && rng.chance(0.7)) { const s = spot(); add(s.x, s.z, PedState.Phone, rng.range(-3, 3)); }
-    if (open) for (let k = 0; k < 2 && left > 0; k++) add(cx + rng.range(-10, 10), cz + (k ? 10 : -10), PedState.Jog);
+    if (open) for (let k = 0; k < 2 && left > 0; k++) add(cx + rng.range(-10, 10), cz + (k ? 10 : -10), PedState.Jog, undefined, grown());
     while (left > 0) {
       const s = spot();
-      const p = add(s.x, s.z, PedState.Walk);
-      if (p && rng.chance(0.14)) this.onDogWalker(def.key, p.uid, p.x, p.z);
+      const who = next();
+      const p = add(s.x, s.z, PedState.Walk, undefined, who);
+      if (!p) break;
+      // Quem tem família pode estar acompanhado: filho pequeno ou par.
+      const companion = [...who.children, who.partner].map((i) => (i === null ? null : city.people[i]!))
+        .find((c) => c && !this.isActive(c.id) && (c.age < 13 || c.index === who.partner));
+      if (companion && left > 0 && rng.chance(0.6)) {
+        const c = add(s.x + 0.7, s.z + 0.3, PedState.Walk, undefined, companion);
+        if (c) c.follow = p.uid;
+      } else if (who.pet && rng.chance(0.5)) this.onDogWalker(def.key, p.uid, p.x, p.z);
     }
   }
 
@@ -166,9 +258,15 @@ export class Pedestrians {
     }
   }
 
-  knock(slot: number, vx: number, vz: number) {
+  knock(slot: number, vx: number, vz: number, byPlayer = false) {
     const p = this.slots[slot];
     if (!p || p.state === PedState.Down) return;
+    if (byPlayer) {
+      this.remember(p.person, 'Você me derrubou. Não vou esquecer.');
+      this.onHurtByPlayer();
+    }
+    p.gesture = Gesture.None;
+    p.follow = 0;
     p.state = PedState.Down;
     p.pending = null;
     p.timer = this.ctx.rng.range(3, 6);
@@ -201,6 +299,7 @@ export class Pedestrians {
     // Quem estava parado num lugar volta a caminhar pela calçada mais próxima.
     if (!moving) p.habit = PedState.Walk;
     p.partner = 0;
+    p.follow = 0;
     p.i = Math.floor(p.x / PITCH);
     p.j = Math.floor(p.z / PITCH);
     let best = 0;
@@ -250,7 +349,97 @@ export class Pedestrians {
     if (p.line === 0) p.talk = this.ctx.rng.range(5, 9);
   }
 
-  update(dt: number, step: number, player: Vec3, hazards: { x: number; y: number; z: number; vx: number; vz: number; r: number }[]) {
+  private relativeNear(p: Ped, who: Person, test: (r: Person) => boolean): Ped | null {
+    const kin = [...who.parents, ...who.children, who.partner];
+    for (const other of this.slots) {
+      if (!other || other === p || Math.hypot(other.x - p.x, other.z - p.z) > 12) continue;
+      const o = findPerson(this.seed, other.person);
+      if (o && o.household >= 0 && kin.includes(o.index) && cityOfPerson(o.id).mx === cityOfPerson(who.id).mx && test(o)) return other;
+    }
+    return null;
+  }
+
+  /** Roda a árvore de decisão de uma pessoa e aplica o resultado. */
+  private think(slot: number, p: Ped, player: Vec3) {
+    const who = findPerson(this.seed, p.person);
+    if (!who) return;
+    const { rng } = this.ctx;
+    const distance = Math.hypot(p.x - player.x, p.z - player.z);
+    const danger = p.state === PedState.Flee || p.state === PedState.Cower;
+    const sees = seesHero(distance, player.y - 1);
+    const guardian = danger && who.age < 13 ? this.relativeNear(p, who, (r) => r.age > 17) : null;
+    const child = danger && who.children.length ? this.relativeNear(p, who, (r) => r.age < 13) : null;
+    const name = (ped: Ped | null) => (ped ? findPerson(this.seed, ped.person)!.first : null);
+    const percept: Percept = {
+      person: who, routine: routine(who, this.hour()), danger, distance, altitude: player.y - 1,
+      holding: this.holding, fame: this.fame(), guardian: name(guardian), child: name(child),
+      fallenNear: danger && this.slots.some((o) => o !== null && o.state === PedState.Down && Math.hypot(o.x - p.x, o.z - p.z) < 6),
+      whim: rng.next(),
+    };
+    const { choice, path } = decide(percept);
+    p.path = path;
+    p.action = choice.action;
+    p.thought = choice.thought;
+    if (danger) {
+      if (guardian) p.follow = guardian.uid;
+      if (choice.say && rng.chance(0.08)) this.say(slot, choice.say);
+      return;
+    }
+    if (!sees) {
+      p.gesture = Gesture.None;
+      return;
+    }
+    // Perto, todo mundo pelo menos vira a cabeça.
+    if (p.gesture === Gesture.None) p.gesture = Gesture.Look;
+    if (p.noticed > 0 || p.state === PedState.Down) return;
+    p.noticed = rng.range(9, 18);
+    p.gesture = choice.gesture;
+    p.gestureTime = rng.range(2.5, 4.5);
+    if (choice.say && rng.chance(0.6)) this.say(slot, choice.say);
+    this.remember(p.person, this.fame() <= -20 ? 'Vi o vilão de perto e tive medo.' : player.y > 7 ? 'Vi você voando.' : 'Encontrei você na rua.');
+    if (choice.stop && (p.state === PedState.Walk || p.state === PedState.Jog || p.state === PedState.Phone)) {
+      p.state = PedState.Watch;
+      p.timer = p.gestureTime;
+    }
+  }
+
+  private nameOf(ped: Ped) {
+    const who = findPerson(this.seed, ped.person);
+    return who ? fullName(who) : '';
+  }
+
+  describe(slot: number): Card | null {
+    const p = this.slots[slot];
+    const who = p && findPerson(this.seed, p.person);
+    if (!p || !who) return null;
+    const { mx, mz } = cityOfPerson(who.id);
+    const city = cityPopulation(this.seed, mx, mz);
+    const now = routine(who, this.hour());
+    const leader = p.follow ? this.find(p.follow) : null;
+    const state: Record<PedState, string> = {
+      [PedState.Walk]: leader ? `Caminhando com ${this.nameOf(leader)}` : now.text, [PedState.Chat]: 'Conversando', [PedState.Flee]: 'Fugindo',
+      [PedState.Cower]: 'Se protegendo', [PedState.Watch]: 'Olhando para você', [PedState.Down]: 'Caído no chão', [PedState.Sit]: 'Descansando no banco',
+      [PedState.Phone]: 'No celular', [PedState.Jog]: 'Correndo para se exercitar', [PedState.Vendor]: 'Vendendo no carrinho',
+    };
+    const where = (s: { i: number; j: number }) => {
+      const [li, lj] = [localOf(s.i), localOf(s.j)];
+      return li === 0 && lj === 0 ? 'na praça' : li === -2 && lj === 1 ? 'no parque' : li === -2 && lj === -2 ? 'na escola' : li === 2 && lj === -1 ? 'no hospital' : `no quarteirão ${li},${lj}`;
+    };
+    return {
+      uid: p.uid,
+      title: fullName(who),
+      subtitle: `${who.age} anos · ${who.job} · ${ageGroup(who.age)}`,
+      now: state[p.state],
+      thought: p.thought || now.text,
+      path: p.path,
+      family: relatives(city, who).slice(0, 10).map(({ relation, name, age }) => ({ relation, name, age })),
+      story: [`Mora ${where(who.home)}, passa o dia ${where(who.work)}.`, ...(who.pet ? [`Tem um bicho de estimação: ${who.pet}.`] : []), ...biography(city, who)],
+      memory: this.memories.get(who.id) ?? [],
+    };
+  }
+
+  update(dt: number, step: number, player: Vec3, hazards: { x: number; y: number; z: number; vx: number; vz: number; r: number }[], holding = false) {
+    this.holding = holding;
     this.sayCooldown -= dt;
     const { rng } = this.ctx;
     this.slots.forEach((p, i) => {
@@ -281,14 +470,24 @@ export class Pedestrians {
         }
       }
       p.timer -= d;
-      // Cumprimenta o herói que passa perto.
-      if (toPlayer < 3.2 && player.y < 3 && p.timer < -4 && (p.state === PedState.Walk || p.state === PedState.Phone)) {
-        p.timer = 8;
-        if (rng.chance(0.5)) this.say(i, rng.pick(THEMES[themeAt(p.x, p.z)]!.hello));
-      }
+      p.noticed -= d;
+      if (p.gestureTime > 0 && (p.gestureTime -= d) <= 0) p.gesture = Gesture.None;
+      // Decide cerca de quatro vezes por segundo, em turnos.
+      if (!far && (step + i * 3) % 15 === 0) this.think(i, p, player);
       switch (p.state) {
         case PedState.Walk:
         case PedState.Jog: {
+          const leader = p.follow ? this.find(p.follow) : null;
+          if (leader) {
+            // Anda ao lado de quem acompanha.
+            const tx = leader.x + Math.cos(leader.yaw) * 0.75;
+            const tz = leader.z - Math.sin(leader.yaw) * 0.75;
+            const gap = Math.hypot(tx - p.x, tz - p.z);
+            if (gap > 0.25) this.walkToward(p, Math.atan2(tx - p.x, tz - p.z), Math.min(4, gap * 1.6), d, check);
+            else p.yaw = lerpAngle(p.yaw, leader.yaw, Math.min(1, d * 6));
+            p.i = leader.i; p.j = leader.j; p.corner = leader.corner; p.dir = leader.dir;
+            break;
+          }
           const t = sidewalkCorner(p.i, p.j, p.corner);
           if (Math.hypot(t.x - p.x, t.z - p.z) < 0.6) this.arrive(p);
           else {
@@ -299,7 +498,9 @@ export class Pedestrians {
         }
         case PedState.Flee: {
           const from = p.danger ?? player;
-          this.walkToward(p, Math.atan2(p.x - from.x, p.z - from.z), 4 + p.bravery, d, check);
+          const guardian = p.follow ? this.find(p.follow) : null;
+          if (guardian && Math.hypot(guardian.x - p.x, guardian.z - p.z) > 1) this.walkToward(p, Math.atan2(guardian.x - p.x, guardian.z - p.z), 4.6, d, check);
+          else this.walkToward(p, Math.atan2(p.x - from.x, p.z - from.z), 4 + p.bravery, d, check);
           if (p.timer <= 0) this.resume(p);
           break;
         }

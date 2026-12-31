@@ -41,7 +41,25 @@ export type SimEvent =
   | { t: 'sound'; kind: SoundKind; x: number; y: number; z: number }
   | { t: 'say'; ped: number; text: string; voice: number }
   | { t: 'dent'; car: number; lx: number; ly: number; lz: number; amount: number }
-  | { t: 'toast'; text: string };
+  | { t: 'toast'; text: string }
+  | { t: 'card'; card: Card | null };
+
+/** Gesto de quem percebeu o herói. */
+export const enum Gesture { None, Look, Wave, Point, Photo, Cheer, Fear }
+
+/** Ficha de um ser vivo, mostrada quando o jogador o observa. */
+export interface Card {
+  uid: number;
+  title: string;
+  subtitle: string;
+  now: string;
+  thought: string;
+  /** Caminho percorrido na árvore de decisão. */
+  path: string[];
+  family: { relation: string; name: string; age: number }[];
+  story: string[];
+  memory: string[];
+}
 
 export const enum PlayerMode { Ground = 0, Air = 1, Flying = 2, Slam = 3 }
 export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor }
@@ -53,13 +71,15 @@ export const H = {
   simMs: 0, px: 1, py: 2, pz: 3, vx: 4, vy: 5, vz: 6, yaw: 7, mode: 8, health: 9, energy: 10,
   holding: 11, charge: 12, punch: 13, hint: 14, debris: 15, step: 16,
   /** Supervelocidade ligada; visão de calor ativa e onde o raio termina. */
-  turbo: 17, beam: 18, bx: 19, by: 20, bz: 21, size: 22,
+  turbo: 17, beam: 18, bx: 19, by: 20, bz: 21,
+  /** Relógio do jogo (0 a 24) e fama (-100 vilão, 100 herói). */
+  hour: 22, fame: 23, size: 24,
 } as const;
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
 export const CAR_STRIDE = 14;
-/** [uid, x y z, rumo, estado] */
-export const PED_STRIDE = 6;
+/** [uid, x y z, rumo, estado, pessoa, gesto] */
+export const PED_STRIDE = 8;
 /** [uid, espécie, x y z, rumo, estado] */
 export const ANIMAL_STRIDE = 7;
 /** [tipo (-1 = vazio), x y z, qx qy qz qw] */
@@ -74,7 +94,7 @@ export const FALLEN_AT = ANIMALS_AT + MAX_ANIMALS * ANIMAL_STRIDE;
 export const DEBRIS_AT = FALLEN_AT + MAX_FALLEN * FALLEN_STRIDE;
 export const SNAPSHOT_LENGTH = DEBRIS_AT + DEBRIS_MAX * DEBRIS_STRIDE;
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export interface SavedCar { type: number; color: number; x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; health: number; exploded: boolean }
 
@@ -94,6 +114,10 @@ export interface SaveData {
   craters: { x: number; z: number; s: number }[];
   /** [cor, posição (3), rotação (4), meias-medidas (3)] */
   rubble: number[][];
+  hour: number;
+  fame: number;
+  /** [pessoa, lembranças sobre o herói] */
+  memories: [number, string[]][];
 }
 
 export type ToWorker =
@@ -104,6 +128,7 @@ export type ToWorker =
   /** Desce do espaço sobre outro ponto do mundo. */
   | { t: 'travel'; to: Vec3 }
   | { t: 'buffer'; buffer: ArrayBuffer }
+  | { t: 'inspect'; target: 'ped' | 'animal'; slot: number }
   /** Atalho só de desenvolvimento, usado para gerar as capturas de tela. */
   | { t: 'debug'; teleport: Vec3 };
 

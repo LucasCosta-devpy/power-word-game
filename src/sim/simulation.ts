@@ -45,6 +45,9 @@ export class Simulation {
   private traffic: TrafficWorld;
   private stepCount = 0;
   stepMs = 0;
+  /** Hora do dia no jogo: um segundo real é um minuto. */
+  hour = 9;
+  fame = 0;
 
   private constructor(R: Rapier, world: RAPIER.World, readonly seed: number) {
     this.ctx = { R, world, rng: createRng(seed ^ 0x9e3779b9), registry: new Map(), events: [] };
@@ -54,13 +57,14 @@ export class Simulation {
     this.destruction = new Destruction(this.ctx, this.debris);
     this.props = new Props(this.ctx);
     this.vehicles = new Vehicles(this.ctx);
-    this.pedestrians = new Pedestrians(this.ctx);
+    this.pedestrians = new Pedestrians(this.ctx, seed, () => this.hour, () => this.fame);
+    this.pedestrians.onHurtByPlayer = () => this.addFame(-2);
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
     this.player = new Player(this.ctx, {
       debris: this.debris, vehicles: this.vehicles, props: this.props,
       impact: (c, r, p, d) => this.impact(c, r, p, d),
-      shockwave: (c, r, p) => this.shockwave(c, r, p),
+      shockwave: (c, r, p) => this.shockwave(c, r, p, -1, true),
       sweep: (p, v, r) => this.sweep(p, v, r, true),
       beam: (from, dir) => this.beam(from, dir),
       breath: (from, dir) => this.breath(from, dir),
@@ -170,6 +174,16 @@ export class Simulation {
     }
   }
 
+  addFame(delta: number) {
+    this.fame = Math.max(-100, Math.min(100, this.fame + delta));
+  }
+
+  /** Ficha do ser vivo que o jogador está observando. */
+  inspect(target: 'ped' | 'animal', slot: number) {
+    const card = target === 'ped' ? this.pedestrians.describe(slot) : this.animals.describe(slot);
+    this.ctx.events.push({ t: 'card', card });
+  }
+
   setInput(next: InputState) {
     // Bordas se acumulam até serem consumidas por um passo.
     const pending = EDGE_KEYS.map((k) => this.input[k]);
@@ -198,7 +212,7 @@ export class Simulation {
     let broken = 0;
     if (byPlayer && ahead.y < 3) {
       this.pedestrians.slots.forEach((p, i) => {
-        if (p && p.state !== PedState.Down && Math.hypot(p.x - ahead.x, p.z - ahead.z) < radius + 0.4) this.pedestrians.knock(i, vel.x * 0.2, vel.z * 0.2);
+        if (p && p.state !== PedState.Down && Math.hypot(p.x - ahead.x, p.z - ahead.z) < radius + 0.4) this.pedestrians.knock(i, vel.x * 0.2, vel.z * 0.2, true);
       });
       this.animals.scare(ahead, 6);
     }
@@ -277,7 +291,7 @@ export class Simulation {
       }
     }
     this.pedestrians.slots.forEach((p, i) => {
-      if (p && inCone({ x: p.x, y: 1, z: p.z })) this.pedestrians.knock(i, dir.x * 14, dir.z * 14);
+      if (p && inCone({ x: p.x, y: 1, z: p.z })) this.pedestrians.knock(i, dir.x * 14, dir.z * 14, true);
     });
     this.animals.scare(add(from, scale(dir, 8)), 14);
     this.pedestrians.notify(from, 35, 'power');
@@ -322,7 +336,7 @@ export class Simulation {
       }
     }
     this.pedestrians.slots.forEach((p, i) => {
-      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && center.y < 3.5) this.pedestrians.knock(i, dir.x * power, dir.z * power);
+      if (p && Math.hypot(p.x - center.x, p.z - center.z) < radius && center.y < 3.5) this.pedestrians.knock(i, dir.x * power, dir.z * power, true);
     });
     this.animals.scare(center, radius + 4);
     this.ctx.events.push({ t: 'fx', kind: 'punch', x: center.x, y: center.y, z: center.z, s: hits ? radius : radius * 0.4 });
@@ -330,7 +344,7 @@ export class Simulation {
   }
 
   /** Onda radial: empurra, derruba e quebra o que estiver por perto. */
-  shockwave(center: Vec3, radius: number, power: number, ignoreCar = -1) {
+  shockwave(center: Vec3, radius: number, power: number, ignoreCar = -1, byPlayer = false) {
     const falloff = (at: Vec3) => Math.max(0, 1 - distance(center, at) / (radius * 1.25));
     const outward = (at: Vec3, strength: number): Vec3 => {
       const d = normalize({ x: at.x - center.x, y: 0, z: at.z - center.z });
@@ -369,7 +383,7 @@ export class Simulation {
       const d = Math.hypot(p.x - center.x, p.z - center.z);
       if (d < radius && center.y < 4) {
         const n = d > 0.01 ? { x: (p.x - center.x) / d, z: (p.z - center.z) / d } : { x: 1, z: 0 };
-        this.pedestrians.knock(i, n.x * power * 0.6, n.z * power * 0.6);
+        this.pedestrians.knock(i, n.x * power * 0.6, n.z * power * 0.6, byPlayer);
       }
     });
     this.pedestrians.notify(center, radius * 4 + 10, 'destruction');
@@ -418,6 +432,7 @@ export class Simulation {
   step() {
     const start = performance.now();
     this.stepCount++;
+    this.hour = (this.hour + DT / 60) % 24;
     this.player.update(this.input, DT);
     for (const k of EDGE_KEYS) this.input[k] = false;
     this.recenter();
@@ -425,7 +440,7 @@ export class Simulation {
     this.traffic.playerPos = this.player.pos;
     this.vehicles.update(DT, this.stepCount, this.traffic);
     const hazards = this.sweepProjectiles();
-    this.pedestrians.update(DT, this.stepCount, this.player.pos, hazards);
+    this.pedestrians.update(DT, this.stepCount, this.player.pos, hazards, this.player.holding !== null);
     this.animals.update(DT, this.player.pos);
     this.destruction.update();
     if (this.stepCount % 30 === 0) {
@@ -463,6 +478,8 @@ export class Simulation {
     out[H.turbo] = p.turbo ? 1 : 0;
     out[H.beam] = p.beaming ? 1 : 0;
     out[H.bx] = p.beamEnd.x; out[H.by] = p.beamEnd.y; out[H.bz] = p.beamEnd.z;
+    out[H.hour] = this.hour;
+    out[H.fame] = this.fame;
 
     const pose = (at: number, body: RAPIER.RigidBody) => {
       const t = body.translation();
@@ -489,6 +506,8 @@ export class Simulation {
       out[at + 1] = ped.x; out[at + 2] = 0; out[at + 3] = ped.z;
       out[at + 4] = ped.yaw;
       out[at + 5] = ped.state;
+      out[at + 6] = ped.person;
+      out[at + 7] = ped.gesture;
     });
     this.animals.slots.forEach((a, i) => {
       const at = ANIMALS_AT + i * ANIMAL_STRIDE;
@@ -527,6 +546,9 @@ export class Simulation {
       cars: this.vehicles.savedCars(),
       taken: [...this.vehicles.taken],
       craters: this.craters.map((c) => ({ ...c })),
+      hour: this.hour,
+      fame: this.fame,
+      memories: this.pedestrians.savedMemories(),
       rubble: this.debris.slots.flatMap((d) => {
         if (d.color < 0 || d.held) return [];
         const t = d.body.translation();
@@ -538,6 +560,9 @@ export class Simulation {
 
   /** Aplica o salvamento antes de o mundo ser carregado. */
   private load(save: SaveData) {
+    this.hour = save.hour % 24;
+    this.fame = save.fame;
+    this.pedestrians.loadMemories(save.memories);
     for (const [key, ids] of save.broken) this.destruction.destroyed.set(key, new Set(ids));
     for (const [key, ids] of save.props) this.props.down.set(key, new Set(ids));
     this.vehicles.loadSave(save.cars, save.taken);

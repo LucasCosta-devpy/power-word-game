@@ -7,15 +7,15 @@ import { themeAt } from '../shared/worldgen';
 const SUN = new THREE.Vector3(0.48, 0.62, 0.42).normalize();
 const HORIZON = 0xbcd3ea;
 
-function skyMaterial(time: { value: number }, space: { value: number }) {
+function skyMaterial(time: { value: number }, space: { value: number }, night = { value: 0 }, dusk = { value: 0 }) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     toneMapped: false,
-    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, time, space },
+    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, time, space, night, dusk },
     vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `
-      uniform vec3 sun; uniform vec3 horizon; uniform float time; uniform float space; varying vec3 d;
+      uniform vec3 sun; uniform vec3 horizon; uniform float time; uniform float space; uniform float night; uniform float dusk; varying vec3 d;
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
@@ -34,13 +34,22 @@ function skyMaterial(time: { value: number }, space: { value: number }) {
           vec3 cloud = mix(vec3(1.0, 0.98, 0.95), vec3(0.6, 0.68, 0.82), smoothstep(0.45, 0.85, light));
           c = mix(c, cloud, cover * 0.92 * (1.0 - space));
         }
+        // Fim de tarde alaranjado e noite estrelada.
+        c = mix(c, vec3(1.0, 0.5, 0.26), dusk * pow(1.0 - up, 4.0) * 0.75);
+        if (night > 0.0) {
+          vec3 dark = mix(horizon, vec3(0.008, 0.016, 0.055), smoothstep(0.0, 0.5, up));
+          vec3 at = floor(v * 240.0);
+          dark += vec3(step(0.996, h(at.xy + at.z * 37.0)) * smoothstep(0.05, 0.3, v.y) * 0.8);
+          dark += vec3(0.85, 0.9, 1.0) * (pow(s, 1600.0) * 2.0 + pow(s, 40.0) * 0.08);
+          c = mix(c, dark, night);
+        }
         // Subindo, o azul se apaga e as estrelas aparecem.
-        vec3 night = mix(vec3(0.16, 0.36, 0.72), vec3(0.004, 0.008, 0.025), smoothstep(-0.12, 0.3, v.y));
-        night += vec3(1.0, 0.9, 0.7) * pow(s, 900.0) * 4.0;
+        vec3 deep = mix(vec3(0.16, 0.36, 0.72), vec3(0.004, 0.008, 0.025), smoothstep(-0.12, 0.3, v.y));
+        deep += vec3(1.0, 0.9, 0.7) * pow(s, 900.0) * 4.0;
         vec3 cell = floor(v * 260.0);
         float star = step(0.9965, h(cell.xy + cell.z * 37.0)) * smoothstep(0.02, 0.25, v.y);
-        night += vec3(star * (0.4 + 0.6 * h(cell.yz)));
-        c = mix(c, night, space);
+        deep += vec3(star * (0.4 + 0.6 * h(cell.yz)));
+        c = mix(c, deep, space);
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -55,11 +64,16 @@ export class Environment {
   private time = { value: 0 };
   private tone = new THREE.Color();
   private space = { value: 0 };
+  private night = { value: 0 };
+  private dusk = { value: 0 };
+  private hemisphere = new THREE.HemisphereLight(0xcfe3ff, 0x8a7a63, 1.05);
+  private scene: THREE.Scene;
   private deck: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     const geometry = new THREE.SphereGeometry(700, 32, 20);
-    this.sky = new THREE.Mesh(geometry, skyMaterial(this.time, this.space));
+    this.scene = scene;
+    this.sky = new THREE.Mesh(geometry, skyMaterial(this.time, this.space, this.night, this.dusk));
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1;
     scene.add(this.sky);
@@ -76,7 +90,7 @@ export class Environment {
     pmrem.dispose();
 
     scene.fog = this.fog;
-    scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x8a7a63, 1.05));
+    scene.add(this.hemisphere);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.05;
     const cam = this.sun.shadow.camera;
@@ -128,7 +142,23 @@ export class Environment {
     this.fog.far = far;
   }
 
-  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, dt: number) {
+  /** Luz, céu e neblina conforme a hora do jogo. */
+  private daylight(hour: number) {
+    const step = THREE.MathUtils.smoothstep;
+    const day = step(hour, 5, 7.5) - step(hour, 17.5, 20);
+    const dusk = Math.max(0, 1 - Math.abs(hour - 6.2) / 1.4) + Math.max(0, 1 - Math.abs(hour - 18.6) / 1.6);
+    this.night.value = 1 - day;
+    this.dusk.value = dusk * 0.9;
+    this.sun.intensity = 0.7 + 2 * day;
+    this.sun.color.set(0x9db4e8).lerp(this.tone.set(0xffecc9), day).lerp(this.tone.set(0xff9a52), dusk * 0.6);
+    this.hemisphere.intensity = 0.65 + 0.4 * day;
+    this.scene.environmentIntensity = 0.18 + 0.27 * day;
+    this.fog.color.set(0x1d2a4a).lerp(this.tone.set(HORIZON), day).lerp(this.tone.set(0xe8a27a), dusk * 0.45);
+    ((this.sky.material as THREE.ShaderMaterial).uniforms.horizon!.value as THREE.Color).copy(this.fog.color);
+  }
+
+  follow(target: THREE.Vector3, camera: THREE.Vector3, time: number, dt: number, hour = 12) {
+    this.daylight(hour);
     this.time.value = time;
     this.space.value = THREE.MathUtils.smoothstep(camera.y, CLOUD_ALT, SPACE_ALT);
     const deck = this.deck;

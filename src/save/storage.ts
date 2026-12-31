@@ -8,9 +8,11 @@ const KEY = 'auto';
 /** Valida e migra um salvamento. Devolve null se não puder ser usado. */
 export function parseSave(raw: unknown): SaveData | null {
   if (!raw || typeof raw !== 'object') return null;
-  const s = raw as Partial<SaveData>;
-  // Migrações de versões antigas entram aqui quando o formato mudar.
+  let s = raw as Partial<SaveData>;
+  // A versão 2 não tinha relógio, fama nem lembranças dos moradores.
+  if (s.version === 2) s = { ...s, version: SAVE_VERSION, hour: 9, fame: 0, memories: [] };
   if (s.version !== SAVE_VERSION) return null;
+  if (!Number.isFinite(s.hour) || !Number.isFinite(s.fame) || !Array.isArray(s.memories)) return null;
   if (typeof s.seed !== 'number' || !s.player) return null;
   if (![s.broken, s.props, s.cars, s.taken, s.craters, s.rubble].every(Array.isArray)) return null;
   if (![s.player.x, s.player.y, s.player.z, s.player.health].every(Number.isFinite)) return null;

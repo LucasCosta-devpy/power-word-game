@@ -242,37 +242,6 @@ export function carKit(type: CarType, color: number, rider: boolean): Kit {
 
 const ringY = (list: [number, number, number][]): Ring[] => list.map(([y, a, b]) => ({ at: [0, y, 0], a, b }));
 
-export function personKits() {
-  const torso = new Kit().loft('y', ringY([[0.9, 0.17, 0.11], [1.08, 0.175, 0.115], [1.3, 0.23, 0.135], [1.43, 0.22, 0.12], [1.5, 0.08, 0.07]]), WHITE, K.cloth, 12, 2.8);
-  const hips = new Kit().loft('y', ringY([[0.78, 0.15, 0.1], [0.86, 0.185, 0.12], [0.96, 0.172, 0.113]]), WHITE, K.cloth, 12, 2.8);
-  const head = new Kit();
-  cyl(head, 0, 1.53, 0, 0.055, 0.065, 0.12, WHITE, K.skin, 8);
-  head.loft('y', ringY([[1.55, 0.05, 0.05], [1.61, 0.12, 0.115], [1.7, 0.145, 0.145], [1.8, 0.13, 0.135], [1.85, 0.06, 0.07]]), WHITE, K.skin, 14);
-  for (const s of [-1, 1]) {
-    head.box(s * 0.052, 1.715, 0.14, 0.033, 0.036, 0.015, 0x20242b, K.plain + F);
-    head.box(s * 0.055, 1.755, 0.14, 0.055, 0.012, 0.012, 0x3a2a20, K.plain + F);
-    blob(head, s * 0.145, 1.7, 0, 0.03, WHITE, K.skin);
-  }
-  head.box(0, 1.635, 0.128, 0.05, 0.012, 0.012, 0x8a3b3b, K.plain + F);
-  head.box(0, 1.68, 0.15, 0.028, 0.045, 0.03, WHITE, K.skin);
-  const hair = [
-    new Kit().loft('y', ringY([[1.76, 0.152, 0.152], [1.83, 0.145, 0.15], [1.89, 0.08, 0.09]]), WHITE, K.plain, 14),
-    new Kit().loft('y', [[1.45, 0.14, 0.05, -0.11], [1.62, 0.17, 0.09, -0.08], [1.77, 0.165, 0.165, -0.01], [1.86, 0.13, 0.14, 0], [1.9, 0.05, 0.06, 0]].map(([y, a, b, z]) => ({ at: [0, y!, z!], a: a!, b: b! })), WHITE, K.plain, 14),
-    new Kit().loft('y', ringY([[1.77, 0.15, 0.15], [1.84, 0.14, 0.145], [1.88, 0.07, 0.08]]), WHITE, K.plain, 14),
-  ];
-  blob(hair[2]!, 0, 1.86, -0.13, 0.075, WHITE, K.plain);
-  // Coxa com pivô no quadril; canela com pivô no joelho (0,42 abaixo).
-  const thigh = new Kit().loft('y', ringY([[-0.45, 0.06, 0.063], [-0.2, 0.078, 0.084], [0, 0.092, 0.1]]), WHITE, K.cloth, 10);
-  const shin = new Kit().loft('y', ringY([[-0.37, 0.05, 0.055], [-0.18, 0.064, 0.068], [0.02, 0.064, 0.066]]), WHITE, K.cloth, 10);
-  shin.loft('z', [[-0.08, 0.06, 0.04], [0.02, 0.072, 0.055], [0.14, 0.066, 0.038]].map(([z, a, b]) => ({ at: [0, -0.395, z!], a: a!, b: b! })), 0x2a2d36, K.plain + F, 10, 3);
-  // Braço: pivô no ombro.
-  const sleeve = new Kit().loft('y', ringY([[-0.28, 0.047, 0.047], [-0.08, 0.06, 0.062], [0.01, 0.07, 0.07], [0.05, 0.03, 0.03]]), WHITE, K.cloth, 10);
-  const forearm = new Kit().loft('y', ringY([[-0.54, 0.032, 0.03], [-0.27, 0.046, 0.046]]), WHITE, K.skin, 9);
-  forearm.loft('y', ringY([[-0.66, 0.02, 0.012], [-0.6, 0.044, 0.026], [-0.54, 0.032, 0.026]]), WHITE, K.skin, 9);
-  const phone = new Kit().box(0, -0.6, 0.06, 0.08, 0.15, 0.02, 0x1d232e, K.darkGlass + F).box(0, -0.6, 0.072, 0.065, 0.125, 0.004, 0x8fd2ff, K.glow + F);
-  return { torso, hips, head, hair0: hair[0]!, hair1: hair[1]!, hair2: hair[2]!, thigh, shin, sleeve, forearm, phone };
-}
-
 // ---------- Animais (corpo com origem no chão; perna com pivô no topo) ----------
 
 interface Beast { body: Kit; leg: Kit; hips: [number, number, number] }

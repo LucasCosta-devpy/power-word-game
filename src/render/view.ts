@@ -64,7 +64,7 @@ export class GameView {
   static async create(canvas: HTMLCanvasElement, seed: number, save: SaveData | null, quality: Quality, onProgress: (v: number) => Promise<void>) {
     const view = new GameView(canvas);
     view.city = new City(view.scene, seed, save);
-    view.actors = new Actors(view.scene);
+    view.actors = new Actors(view.scene, seed);
     view.setQuality(quality);
     const start = save?.player ?? SPAWN;
     view.playerPos.set(start.x, start.y, start.z);
@@ -148,6 +148,8 @@ export class GameView {
       if (!active) return;
       this.hero.root.updateMatrixWorld(true);
       this.hero.eye(i % 2 ? 1 : -1, this.beamFrom);
+      // Em primeira pessoa o raio sai um pouco abaixo da visão.
+      if (!this.hero.root.visible) this.beamFrom.y -= 0.16;
       mesh.position.copy(this.beamFrom);
       mesh.lookAt(this.beamEnd);
       const width = (i < 2 ? 0.016 : 0.05) * (1 + Math.sin(time * 60 + i) * 0.18);
@@ -156,7 +158,7 @@ export class GameView {
     if (active) this.effects.trail(this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 0xff6a1f, 0.7);
   }
 
-  render(s: Float32Array, yaw: number, pitch: number, time: number, dt: number) {
+  render(s: Float32Array, yaw: number, pitch: number, time: number, dt: number, zoom = 1) {
     shared.time.value = time;
     this.playerPos.set(s[H.px]!, s[H.py]!, s[H.pz]!);
     this.velocity.set(s[H.vx]!, s[H.vy]!, s[H.vz]!);
@@ -194,14 +196,26 @@ export class GameView {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
       this.camera.updateProjectionMatrix();
     }
-    const wanted = holding ? 11 : mode === PlayerMode.Flying ? 8.5 : 6.5;
+    const wanted = (holding ? 11 : mode === PlayerMode.Flying ? 8.5 : 6.5) * zoom;
     this.distance += (wanted - this.distance) * Math.min(1, dt * 4);
-    const shoulder = holding ? 1.8 : 0.9;
-    const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + (holding ? 2.2 : 1.1), this.playerPos.z + Math.sin(yaw) * shoulder);
-    this.ray.origin.copy(pivot);
-    this.ray.direction.copy(this.aim).negate();
-    const free = Math.max(1.2, this.city.raycast(this.ray, this.distance) - 0.3);
-    this.eye.copy(pivot).addScaledVector(this.ray.direction, free);
+    // Sem distância nenhuma, a câmera vai para os olhos do herói.
+    const first = zoom === 0 && this.distance < 0.9;
+    this.hero.root.visible = !first;
+    const near = first ? 0.12 : 0.5;
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
+    if (first) this.eye.set(this.playerPos.x, this.playerPos.y + 0.92, this.playerPos.z).addScaledVector(this.aim, 0.2);
+    else {
+      const side = Math.min(1, this.distance / 4);
+      const shoulder = (holding ? 1.8 : 0.9) * side;
+      const pivot = this.focus.set(this.playerPos.x - Math.cos(yaw) * shoulder, this.playerPos.y + (holding ? 2.2 : 1.1), this.playerPos.z + Math.sin(yaw) * shoulder);
+      this.ray.origin.copy(pivot);
+      this.ray.direction.copy(this.aim).negate();
+      const free = Math.max(0.6, this.city.raycast(this.ray, this.distance) - 0.3);
+      this.eye.copy(pivot).addScaledVector(this.ray.direction, free);
+    }
     this.eye.y = Math.max(0.4, this.eye.y);
     this.camera.position.copy(this.eye);
     this.camera.lookAt(this.eye.x + this.aim.x, this.eye.y + this.aim.y, this.eye.z + this.aim.z);
@@ -210,7 +224,7 @@ export class GameView {
     this.camera.position.y += (Math.random() - 0.5) * shake * 0.5;
 
     this.effects.update(dt);
-    this.environment.follow(this.playerPos, this.camera.position, time, dt);
+    this.environment.follow(this.playerPos, this.camera.position, time, dt, s[H.hour]!);
     this.renderer.render(this.scene, this.camera);
   }
 }
