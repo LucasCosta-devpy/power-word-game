@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseSave } from '../src/save/storage';
-import { DEBRIS_MAX, PITCH, PLAYER_FEET, blockCenter, blockKey } from '../src/shared/constants';
+import { DEBRIS_MAX, PITCH, PLAYER_FEET, SPACE_ALT, blockCenter, blockKey } from '../src/shared/constants';
 import { H, PedState, PlayerMode, SNAPSHOT_LENGTH, emptyInput, type InputState } from '../src/shared/protocol';
 import { ChunkKind, SPAWN, generateBlock, segment, themeOf, type BuildingDef } from '../src/shared/worldgen';
 import { chunkId } from '../src/sim/destruction';
@@ -292,5 +292,59 @@ describe('salvamento', () => {
     sim.writeSnapshot(out);
     expect(out[H.health]).toBe(100);
     expect(out.every((v) => Number.isFinite(v))).toBe(true);
+  });
+});
+
+describe('novos poderes', () => {
+  it('a supervelocidade corre muito mais que a corrida normal', async () => {
+    const sim = await create();
+    stand(sim, 0, 30);
+    press(sim, { speedPressed: true });
+    expect(sim.player.turbo).toBe(true);
+    const z = sim.player.pos.z;
+    run(sim, 60, { moveZ: 1, sprint: true, aimDir: { x: 0, y: 0, z: -1 } });
+    expect(z - sim.player.pos.z).toBeGreaterThan(40);
+  });
+
+  it('sobe até a altitude do espaço em poucos segundos', async () => {
+    const sim = await create();
+    run(sim, 60);
+    press(sim, { flyPressed: true });
+    let steps = 0;
+    for (; steps < 900 && sim.player.pos.y < SPACE_ALT; steps++) run(sim, 1, { up: true, sprint: true });
+    expect(sim.player.pos.y).toBeGreaterThanOrEqual(SPACE_ALT);
+    expect(steps).toBeLessThan(600);
+  });
+
+  it('a visão de calor atravessa uma parede sem ferir pessoas', async () => {
+    const sim = await create();
+    const { def, chunks } = building(sim, () => true);
+    const wall = chunks.find((c) => c.kind === ChunkKind.Wall && c.level === 0 && c.face === 0)!;
+    stand(sim, wall.x, wall.z + 6);
+    const id = chunkId(def.key, wall.id);
+    const aim = { beamHeld: true, aimOrigin: { x: wall.x, y: 1.85, z: wall.z + 10 }, aimDir: { x: 0, y: 0, z: -1 } };
+    run(sim, 60, aim);
+    expect(sim.destruction.isAlive(id)).toBe(false);
+    expect(sim.player.energy).toBeLessThan(100);
+    expect(sim.pedestrians.list.every((p) => p.state !== PedState.Down)).toBe(true);
+  });
+
+  it('o super sopro derruba quem está na frente', async () => {
+    const sim = await create();
+    stand(sim, 0, 30);
+    const ped = sim.pedestrians.list[0]!;
+    ped.x = sim.player.pos.x;
+    ped.z = sim.player.pos.z - 7;
+    press(sim, { breathPressed: true, aimOrigin: { x: 0, y: 2, z: 36 }, aimDir: { x: 0, y: 0, z: -1 } });
+    expect(ped.state).toBe(PedState.Down);
+  });
+
+  it('desce do espaço sobre outro país já voando', async () => {
+    const sim = await create();
+    sim.travel({ x: blockCenter(36), y: 400, z: blockCenter(0) });
+    run(sim, 120);
+    expect(sim.player.mode).toBe(PlayerMode.Flying);
+    expect(sim.player.pos.y).toBeGreaterThan(380);
+    expect(sim.blocks.has(blockKey(36, 0))).toBe(true);
   });
 });

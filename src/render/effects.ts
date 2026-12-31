@@ -8,6 +8,8 @@ const MAX_PARTICLES = 3200;
 interface Emit {
   count: number; color: number; size: number; life: number; speed: number;
   gravity?: number; up?: number; spread?: number; grow?: number; alpha?: number;
+  /** Velocidade somada a todas as partículas. */
+  push?: { x: number; y: number; z: number };
 }
 
 class Particles {
@@ -73,9 +75,9 @@ class Particles {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
       const v = o.speed * (0.35 + Math.random() * 0.65);
-      this.velocity[i * 3] = Math.sin(phi) * Math.cos(theta) * v;
-      this.velocity[i * 3 + 1] = Math.cos(phi) * v + (o.up ?? 0);
-      this.velocity[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * v;
+      this.velocity[i * 3] = Math.sin(phi) * Math.cos(theta) * v + (o.push?.x ?? 0);
+      this.velocity[i * 3 + 1] = Math.cos(phi) * v + (o.up ?? 0) + (o.push?.y ?? 0);
+      this.velocity[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * v + (o.push?.z ?? 0);
       const shade = 0.82 + Math.random() * 0.36;
       this.color[i * 3] = this.tint.r * shade;
       this.color[i * 3 + 1] = this.tint.g * shade;
@@ -150,13 +152,28 @@ export class Effects {
     this.glow.material.uniforms.scale!.value = scale;
   }
 
-  trail(x: number, y: number, z: number) {
-    this.glow.emit(x, y, z, { count: 1, color: 0x35d8ff, size: 0.22, life: 0.3, speed: 0.4, spread: 0.35, alpha: 0.35 });
+  trail(x: number, y: number, z: number, color = 0x35d8ff, size = 0.22) {
+    this.glow.emit(x, y, z, { count: 1, color, size, life: 0.3, speed: 0.4, spread: 0.35, alpha: 0.35 });
   }
 
-  play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number) {
+  play(kind: FxKind, x: number, y: number, z: number, s: number, distance: number, dir?: { x: number; y: number; z: number }) {
     const shake = (v: number) => (this.shake = Math.min(1.2, this.shake + v * Math.max(0, 1 - distance / 60)));
     switch (kind) {
+      case 'boom':
+        for (let i = 0; i < 70; i++) {
+          const a = (i / 70) * Math.PI * 2;
+          this.soft.emit(x, y, z, { count: 1, color: 0xf4f8ff, size: 1.6, life: 0.7, speed: 1, grow: 3, alpha: 0.6, push: { x: Math.cos(a) * 45, y: Math.sin(a * 3) * 4, z: Math.sin(a) * 45 } });
+        }
+        shake(0.9);
+        break;
+      case 'breath':
+        for (let i = 0; i < 60; i++) {
+          const v = 16 + Math.random() * 16;
+          const jitter = () => (Math.random() - 0.5) * 9;
+          this.soft.emit(x, y, z, { count: 1, color: 0xdff4ff, size: 0.5, life: 0.65, speed: 1, grow: 3.2, alpha: 0.5, push: { x: (dir?.x ?? 0) * v + jitter(), y: (dir?.y ?? 0) * v + jitter() * 0.5, z: (dir?.z ?? 1) * v + jitter() } });
+        }
+        shake(0.35);
+        break;
       case 'dust':
         this.soft.emit(x, y, z, { count: Math.ceil(7 * s), color: 0xbfb4a2, size: 0.9, life: 1.3, speed: 3, grow: 1.8, spread: 2, alpha: 0.65 });
         break;

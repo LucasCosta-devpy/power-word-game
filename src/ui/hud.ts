@@ -1,6 +1,7 @@
 /** HUD em DOM: barras, poderes, dicas, balões de fala e medidor de desempenho. */
 import { blockIndex } from '../shared/constants';
 import { H, Hint, PlayerMode } from '../shared/protocol';
+import type { OrbitInfo } from '../render/orbit';
 import { THEMES } from '../shared/themes';
 import { isCity, nearbyCities, themeAt } from '../shared/worldgen';
 
@@ -121,6 +122,35 @@ export class Hud {
       row.querySelector<HTMLElement>('i')!.style.transform = `rotate(${angle}rad)`;
       row.querySelector('span')!.textContent = `${to.city}, ${to.country}`;
       row.querySelector('b')!.textContent = c.distance > 950 ? `${(c.distance / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(c.distance / 10) * 10} m`;
+    });
+  }
+
+  /** Velocidade e altitude, quando fazem diferença. */
+  updateFlight(speed: number, altitude: number, turbo: boolean) {
+    const el = $('speed');
+    const show = speed > 16 || altitude > 12;
+    el.hidden = !show;
+    if (show) el.textContent = `${Math.round(speed * 3.6)} km/h · ${Math.round(altitude)} m${speed > 90 ? ' · SUPERSÔNICO' : ''}`;
+    $('power-speed').classList.toggle('on', turbo);
+  }
+
+  /** Painel e rótulos do globo. Passe null para escondê-los. */
+  updateOrbit(info: OrbitInfo | null) {
+    $('orbit').hidden = !info;
+    $('hud').classList.toggle('in-space', !!info);
+    $('globe-labels').hidden = !info;
+    if (!info) return;
+    const theme = THEMES[info.theme]!;
+    $('orbit-altitude').textContent = `${info.altitudeKm.toLocaleString('pt-BR')} km de altitude`;
+    $('orbit-over').textContent = `Sobre ${theme.country}`;
+    $('orbit-hint').innerHTML = info.canLand ? `Segure <kbd>C</kbd> para mergulhar em ${theme.city}` : '<kbd>C</kbd> descer até o fim para mergulhar';
+    const labels = $('globe-labels').children;
+    info.labels.forEach((label, i) => {
+      const el = labels[i] as HTMLElement | undefined ?? $('globe-labels').appendChild(document.createElement('div'));
+      el.hidden = !label.visible;
+      el.textContent = label.text;
+      el.classList.toggle('target', label.target);
+      el.style.transform = `translate(${label.x}px, ${label.y}px) translate(-50%, -160%)`;
     });
   }
 

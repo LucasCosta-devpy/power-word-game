@@ -13,6 +13,9 @@ const SOUNDS: Partial<Record<FxKind, Burst[]>> = {
   shockwave: [{ freq: 320, type: 'lowpass', duration: 0.6, gain: 1, sweep: 40 }],
   collapse: [{ freq: 260, type: 'lowpass', duration: 2.8, gain: 1.3, sweep: 70 }],
   dust: [{ freq: 500, type: 'lowpass', duration: 0.2, gain: 0.18 }],
+  boom: [{ freq: 1800, type: 'lowpass', duration: 0.12, gain: 1.6 }, { freq: 180, type: 'lowpass', duration: 1.4, gain: 1.8, sweep: 35 }],
+  breath: [{ freq: 500, type: 'bandpass', duration: 0.8, gain: 1.1, sweep: 2400 }],
+  spark: [{ freq: 4200, type: 'highpass', duration: 0.06, gain: 0.12 }],
 };
 
 const ENGINES = 6;
@@ -25,6 +28,7 @@ export class Sfx {
   private noise!: AudioBuffer;
   private wind!: { gain: GainNode; filter: BiquadFilterNode };
   private hum!: GainNode;
+  private laser!: GainNode;
   private crowd!: GainNode;
   private engines: { osc: OscillatorNode; sub: OscillatorNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode }[] = [];
   private lastPlayed = new Map<string, number>();
@@ -79,6 +83,22 @@ export class Sfx {
       depth.gain.value = 0.45;
       lfo.connect(depth).connect(voice.gain.gain);
       lfo.start();
+    }
+
+    // Zumbido da visão de calor.
+    this.laser = ctx.createGain();
+    this.laser.gain.value = 0;
+    const cut = ctx.createBiquadFilter();
+    cut.type = 'bandpass';
+    cut.frequency.value = 900;
+    cut.Q.value = 2;
+    cut.connect(this.laser).connect(this.master);
+    for (const f of [110, 113]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      osc.connect(cut);
+      osc.start();
     }
 
     for (let i = 0; i < ENGINES; i++) {
@@ -252,6 +272,17 @@ export class Sfx {
     }
   }
 
+  /** No espaço não há ar: tudo se cala, menos um zumbido grave. */
+  silence() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const gain of [this.crowd.gain, this.laser.gain, ...this.engines.map((e) => e.gain.gain)]) gain.setTargetAtTime(0, now, 0.4);
+    this.wind.gain.gain.setTargetAtTime(0.01, now, 0.4);
+    this.wind.filter.frequency.setTargetAtTime(120, now, 0.4);
+    this.hum.gain.setTargetAtTime(0.1, now, 0.8);
+  }
+
   /** Atualiza o ambiente e os motores a partir do estado atual do mundo. */
   update(s: Float32Array, listener: Listener, scene: { city: boolean; people: number }) {
     const ctx = this.ctx;
@@ -270,6 +301,8 @@ export class Sfx {
       this.nextBird = now + (scene.city ? 3 : 1.1) + Math.random() * 3;
       this.chirp(Math.random() * 1.6 - 0.8, 0.045 * ground);
     }
+
+    this.laser.gain.setTargetAtTime(s[H.beam] === 1 ? 0.22 : 0, now, 0.03);
 
     // Os motores disponíveis vão para os carros em movimento mais próximos.
     const nearest: { type: number; speed: number; gain: number; pan: number; uid: number }[] = [];

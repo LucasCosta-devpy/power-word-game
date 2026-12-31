@@ -123,6 +123,72 @@ try {
   await visit('15-estados-unidos', -840, 38, Math.PI, 0.1);
   await visit('16-japao-rua', 888 + 30, -3, Math.PI / 2, 0.02);
 
+  // Poderes novos.
+  await teleport(456, 1.2, 3);
+  await look(Math.PI / 2, -0.08);
+  await wait(4000);
+  await tap('KeyR');
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('ShiftLeft');
+  await wait(1300);
+  await shot('19-supervelocidade');
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('KeyW');
+  await tap('KeyR');
+  await teleport(13.5, 1.2, 2);
+  await look(Math.PI, 0.06);
+  await wait(4000);
+  await page.keyboard.down('KeyV');
+  await wait(500);
+  await shot('20-visao-de-calor');
+  await wait(900);
+  await page.keyboard.up('KeyV');
+  await teleport(24, 1.2, 38);
+  await look(Math.PI, -0.06);
+  await wait(1500);
+  await tap('KeyG');
+  await wait(280);
+  await shot('21-super-sopro');
+
+  // Até o espaço, até outro continente e de volta.
+  await wait(2000);
+  await tap('KeyF');
+  await look(Math.PI, -0.35);
+  await page.keyboard.down('Space');
+  await wait(2600);
+  await shot('22-acima-das-nuvens');
+  await page.waitForFunction(() => window.__game.orbit(), null, { timeout: 30000 });
+  await page.keyboard.up('Space');
+  await wait(1500);
+  await shot('23-orbita-baixa');
+  await hold(['Space'], 2600);
+  await wait(800);
+  await shot('24-terra-inteira');
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('KeyD');
+  await wait(900);
+  await page.keyboard.up('KeyD');
+  await wait(550);
+  await page.keyboard.up('KeyW');
+  await wait(600);
+  await shot('25-sobre-a-europa');
+  console.log('globo:', JSON.stringify(await page.evaluate(() => window.__game.orbit())));
+  await page.keyboard.down('KeyC');
+  await page.waitForFunction(() => !window.__game.orbit(), null, { timeout: 30000 });
+  await page.keyboard.up('KeyC');
+  await wait(2500);
+  await shot('26-reentrada');
+  await look(Math.PI, -0.9);
+  await page.keyboard.down('KeyC');
+  await wait(1700);
+  await shot('27-mergulho');
+  await wait(3500);
+  await page.keyboard.up('KeyC');
+  await wait(2500);
+  await look(Math.PI, -0.1);
+  await wait(800);
+  await shot('28-pouso');
+
   // Pausa e salvamento, depois retomar após recarregar.
   await page.evaluate(() => document.exitPointerLock());
   await page.keyboard.press('Escape');

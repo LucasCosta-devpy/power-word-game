@@ -1,7 +1,7 @@
 /** Junta cena, câmera e atores. Só lê snapshots; nenhuma regra de jogo mora aqui. */
 import * as THREE from 'three';
-import { PITCH } from '../shared/constants';
-import { H, PlayerMode, type SaveData, type SimEvent } from '../shared/protocol';
+import { CLOUD_ALT, PITCH } from '../shared/constants';
+import { H, PlayerMode, type InputState, type SaveData, type SimEvent } from '../shared/protocol';
 import { SPAWN } from '../shared/worldgen';
 import { Actors } from './actors';
 import { City } from './city';
@@ -9,6 +9,7 @@ import { Effects } from './effects';
 import { Environment } from './environment';
 import { Hero } from './hero';
 import { shared } from './kit';
+import { Orbit } from './orbit';
 
 export type Quality = 'low' | 'medium' | 'high';
 export const QUALITY = {
@@ -35,6 +36,10 @@ export class GameView {
   /** Direção da mira, atualizada a cada quadro. */
   readonly aim = new THREE.Vector3(0, 0, -1);
   private eye = new THREE.Vector3();
+  readonly orbit = new Orbit();
+  private beams: THREE.Mesh[] = [];
+  private beamEnd = new THREE.Vector3();
+  private beamFrom = new THREE.Vector3();
 
   private constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -43,6 +48,17 @@ export class GameView {
     this.environment = new Environment(this.scene, this.renderer);
     this.effects = new Effects(this.scene);
     this.hero = new Hero(this.scene);
+    // Dois feixes por olho: núcleo claro e halo vermelho.
+    const tube = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
+    for (const [color, opacity] of [[0xffe0c0, 1], [0xff2a12, 0.55]] as const) {
+      for (let eye = 0; eye < 2; eye++) {
+        const mesh = new THREE.Mesh(tube, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+        mesh.visible = false;
+        mesh.frustumCulled = false;
+        this.scene.add(mesh);
+        this.beams.push(mesh);
+      }
+    }
   }
 
   static async create(canvas: HTMLCanvasElement, seed: number, save: SaveData | null, quality: Quality, onProgress: (v: number) => Promise<void>) {
@@ -84,6 +100,7 @@ export class GameView {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.orbit.resize(width / height);
     this.effects.resize(height * this.renderer.getPixelRatio(), this.camera.fov);
   }
 
@@ -91,7 +108,7 @@ export class GameView {
     for (const e of events) {
       if (e.t === 'broken') this.city.break(e.block, e.ids);
       else if (e.t === 'propDown') this.city.propDown(e.block, e.index);
-      else if (e.t === 'fx') this.effects.play(e.kind, e.x, e.y, e.z, e.s, this.playerPos.distanceTo(this.focus.set(e.x, e.y, e.z)));
+      else if (e.t === 'fx') this.effects.play(e.kind, e.x, e.y, e.z, e.s, this.playerPos.distanceTo(this.focus.set(e.x, e.y, e.z)), e.dir);
       else if (e.t === 'dent') this.actors.dent(e.car, e.lx, e.ly, e.lz, e.amount);
     }
   }
@@ -106,6 +123,39 @@ export class GameView {
     return p.z < 1;
   }
 
+  /** Quanto a tela deve embranquecer ao atravessar as nuvens. */
+  get cloudCover() {
+    return Math.max(0, 1 - Math.abs(this.camera.position.y - CLOUD_ALT) / 24) * 0.9;
+  }
+
+  /** Voo pelo espaço; devolve o destino quando o herói mergulha de volta. */
+  renderOrbit(input: InputState | null, time: number, dt: number) {
+    const landing = this.orbit.update(dt, input, time);
+    this.renderer.render(this.orbit.scene, this.orbit.camera);
+    return landing;
+  }
+
+  /** Carrega com folga os arredores do destino, atrás da tela branca. */
+  preload(x: number, z: number) {
+    this.city.update(this.focus.set(x, 1, z), 8);
+  }
+
+  private updateBeams(s: Float32Array, time: number) {
+    const active = s[H.beam] === 1;
+    this.beamEnd.set(s[H.bx]!, s[H.by]!, s[H.bz]!);
+    this.beams.forEach((mesh, i) => {
+      mesh.visible = active;
+      if (!active) return;
+      this.hero.root.updateMatrixWorld(true);
+      this.hero.eye(i % 2 ? 1 : -1, this.beamFrom);
+      mesh.position.copy(this.beamFrom);
+      mesh.lookAt(this.beamEnd);
+      const width = (i < 2 ? 0.016 : 0.05) * (1 + Math.sin(time * 60 + i) * 0.18);
+      mesh.scale.set(width, width, this.beamFrom.distanceTo(this.beamEnd));
+    });
+    if (active) this.effects.trail(this.beamEnd.x, this.beamEnd.y, this.beamEnd.z, 0xff6a1f, 0.7);
+  }
+
   render(s: Float32Array, yaw: number, pitch: number, time: number, dt: number) {
     shared.time.value = time;
     this.playerPos.set(s[H.px]!, s[H.py]!, s[H.pz]!);
@@ -116,18 +166,30 @@ export class GameView {
     this.hero.update(this.playerPos, s[H.yaw]!, mode, this.velocity, holding, s[H.punch]!, time, dt);
     if (speed > 24) {
       // O rastro nasce atrás do herói para não encobri-lo.
-      const back = 1.6 / speed;
-      this.effects.trail(this.playerPos.x - this.velocity.x * back, this.playerPos.y - this.velocity.y * back, this.playerPos.z - this.velocity.z * back);
+      const turbo = s[H.turbo] === 1;
+      // Caindo do céu em alta velocidade, o ar incandesce.
+      const color = this.velocity.y < -70 && this.playerPos.y > 70 ? 0xff7a1f : turbo ? 0xffd23c : 0x35d8ff;
+      const pieces = Math.min(12, Math.ceil(speed / 14));
+      for (let n = 0; n < pieces; n++) {
+        const back = (1.6 + n * speed * dt / pieces) / speed;
+        this.effects.trail(this.playerPos.x - this.velocity.x * back, this.playerPos.y - this.velocity.y * back, this.playerPos.z - this.velocity.z * back, color, turbo ? 0.4 : 0.22);
+      }
     }
     // Do alto enxerga-se mais longe.
     this.city.radius = this.baseRadius + Math.max(0, Math.min(2, Math.floor((this.playerPos.y - 8) / 14)));
     this.environment.setRange(this.city.radius * PITCH + 30, dt);
-    this.city.update(this.playerPos, speed > 30 ? 3 : 1);
+    this.city.update(this.playerPos, speed > 30 ? 2 : 1);
+    this.updateBeams(s, time);
     this.actors.update(s, this.camera.position, time, dt);
 
     // Câmera em terceira pessoa sobre o ombro.
     this.aim.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    const fov = 68 + Math.min(18, Math.max(0, speed - 16) * 0.55);
+    const fov = 68 + Math.min(26, Math.max(0, speed - 16) * 0.3);
+    const far = this.playerPos.y > 120 ? 5000 : 900;
+    if (this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
     if (Math.abs(this.camera.fov - fov) > 0.1) {
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
       this.camera.updateProjectionMatrix();

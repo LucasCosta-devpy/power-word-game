@@ -3,11 +3,11 @@ import { Sfx } from './audio/audio';
 import { Input } from './input/input';
 import { GameView, type Quality } from './render/view';
 import { readSave, writeSave } from './save/storage';
-import { DEFAULT_SEED, DT, MAX_CARS, blockIndex } from './shared/constants';
+import { DEFAULT_SEED, DT, MAX_CARS, SPACE_ALT, blockIndex } from './shared/constants';
 import { lerp, lerpAngle } from './shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, SNAPSHOT_LENGTH, type FromWorker, type SaveData, type SimEvent, type ToWorker,
+  PEDS_AT, PED_STRIDE, SNAPSHOT_LENGTH, emptyInput, type FromWorker, type SaveData, type SimEvent, type ToWorker,
 } from './shared/protocol';
 import { isCity } from './shared/worldgen';
 import { Hud } from './ui/hud';
@@ -34,6 +34,9 @@ let receivedAt = 0;
 let interval = DT;
 let playing = false;
 const events: SimEvent[] = [];
+/** Mergulho de volta do espaço: destino e tempo já decorrido. */
+let diving: { x: number; z: number; time: number } | null = null;
+let flash = 0;
 
 const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
 
@@ -186,8 +189,39 @@ function frame(now: number) {
   events.length = 0;
 
   const s = prev ? blend(prev, curr, Math.min(1, (performance.now() - receivedAt) / 1000 / interval)) : curr;
-  view.render(s, input.yaw, input.pitch, time, playing ? dt : 0);
-  if (playing) send({ t: 'input', input: input.read(view.camera.position, view.aim) });
+  const keys = playing ? input.read(view.camera.position, view.aim) : null;
+  flash = Math.max(0, flash - dt * 1.2);
+
+  // Acima da atmosfera o jogo troca para o globo; a simulação só mantém o herói pairando.
+  if (playing && !view.orbit.active && !diving && s[H.py]! >= SPACE_ALT) {
+    view.orbit.enter(s[H.px]!, s[H.pz]!);
+    flash = 1;
+  }
+  if (view.orbit.active) {
+    const landing = view.renderOrbit(keys, time, playing ? dt : 0);
+    if (playing) send({ t: 'input', input: emptyInput() });
+    if (landing) {
+      diving = { ...landing, time: 0 };
+      send({ t: 'travel', to: { x: landing.x, y: SPACE_ALT - 100, z: landing.z } });
+      input.pitch = -0.75;
+      input.yaw = Math.PI;
+    }
+    hud.updateOrbit(view.orbit.active ? view.orbit.info : null);
+    sfx.silence();
+  } else {
+    view.render(s, input.yaw, input.pitch, time, playing ? dt : 0);
+    if (playing && keys) send({ t: 'input', input: diving ? emptyInput() : keys });
+    hud.updateOrbit(null);
+  }
+  if (diving) {
+    diving.time += dt;
+    view.preload(diving.x, diving.z);
+    flash = 1;
+    const arrived = Math.hypot(s[H.px]! - diving.x, s[H.pz]! - diving.z) < 30;
+    if (arrived && diving.time > 1.2) diving = null;
+  }
+  $('fade').style.opacity = String(Math.max(flash, view.orbit.active ? 0 : view.cloudCover));
+  if (view.orbit.active) return;
 
   hud.update(s);
   hud.updateBubbles(time, (ped, out) => view.projectPed(ped, s, out));
@@ -196,6 +230,7 @@ function frame(now: number) {
   let people = 0;
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) if (s[at] && Math.abs(s[at + 1]! - x) < 14 && Math.abs(s[at + 3]! - z) < 14) people++;
   const camera = view.camera.position;
+  hud.updateFlight(Math.hypot(s[H.vx]!, s[H.vy]!, s[H.vz]!), s[H.py]! - 1, s[H.turbo] === 1);
   sfx.update(s, { x: camera.x, y: camera.y, z: camera.z, yaw: input.yaw }, { city: isCity(blockIndex(x), blockIndex(z)), people });
   perfTimer += dt;
   if (perfTimer > 0.25) {
@@ -285,6 +320,7 @@ if (import.meta.env.DEV) {
     __game: {
       look: (yaw: number, pitch: number) => { input.yaw = yaw; input.pitch = pitch; },
       teleport: (x: number, y: number, z: number) => send({ t: 'debug', teleport: new THREE.Vector3(x, y, z) }),
+      orbit: () => view.orbit.active && { theme: view.orbit.info.theme, km: view.orbit.info.altitudeKm, canLand: view.orbit.info.canLand },
       state: () => curr && { x: curr[H.px]!, y: curr[H.py]!, z: curr[H.pz]!, mode: curr[H.mode]!, holding: curr[H.holding]!, debris: curr[H.debris]!, simMs: curr[H.simMs]!, fps, yaw: input.yaw },
     },
   });

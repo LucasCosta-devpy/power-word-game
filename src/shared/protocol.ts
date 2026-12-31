@@ -9,6 +9,10 @@ export interface InputState {
   down: boolean;
   sprint: boolean;
   attackHeld: boolean;
+  /** Visão de calor. */
+  beamHeld: boolean;
+  speedPressed: boolean;
+  breathPressed: boolean;
   jumpPressed: boolean;
   flyPressed: boolean;
   attackPressed: boolean;
@@ -19,21 +23,21 @@ export interface InputState {
   aimDir: Vec3;
 }
 
-export const EDGE_KEYS = ['jumpPressed', 'flyPressed', 'attackPressed', 'attackReleased', 'grabPressed', 'slamPressed'] as const;
+export const EDGE_KEYS = ['jumpPressed', 'flyPressed', 'attackPressed', 'attackReleased', 'grabPressed', 'slamPressed', 'speedPressed', 'breathPressed'] as const;
 
 export const emptyInput = (): InputState => ({
-  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false,
+  moveX: 0, moveZ: 0, up: false, down: false, sprint: false, attackHeld: false, beamHeld: false, speedPressed: false, breathPressed: false,
   jumpPressed: false, flyPressed: false, attackPressed: false, attackReleased: false, grabPressed: false, slamPressed: false,
   aimOrigin: { x: 0, y: 5, z: 0 }, aimDir: { x: 0, y: 0, z: 1 },
 });
 
-export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse';
+export type FxKind = 'dust' | 'glass' | 'spark' | 'explosion' | 'shockwave' | 'punch' | 'crater' | 'smoke' | 'crash' | 'collapse' | 'boom' | 'breath';
 export type SoundKind = 'horn' | 'bark' | 'meow' | 'moo' | 'neigh' | 'flutter';
 
 export type SimEvent =
   | { t: 'broken'; block: number; ids: number[] }
   | { t: 'propDown'; block: number; index: number }
-  | { t: 'fx'; kind: FxKind; x: number; y: number; z: number; s: number }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; z: number; s: number; dir?: Vec3 }
   | { t: 'sound'; kind: SoundKind; x: number; y: number; z: number }
   | { t: 'say'; ped: number; text: string; voice: number }
   | { t: 'dent'; car: number; lx: number; ly: number; lz: number; amount: number }
@@ -47,7 +51,9 @@ export const enum Hint { None = 0, Grab = 1, Throw = 2 }
 /** Layout do snapshot: um único Float32Array reaproveitado entre worker e tela. */
 export const H = {
   simMs: 0, px: 1, py: 2, pz: 3, vx: 4, vy: 5, vz: 6, yaw: 7, mode: 8, health: 9, energy: 10,
-  holding: 11, charge: 12, punch: 13, hint: 14, debris: 15, step: 16, size: 17,
+  holding: 11, charge: 12, punch: 13, hint: 14, debris: 15, step: 16,
+  /** Supervelocidade ligada; visão de calor ativa e onde o raio termina. */
+  turbo: 17, beam: 18, bx: 19, by: 20, bz: 21, size: 22,
 } as const;
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
@@ -95,6 +101,8 @@ export type ToWorker =
   | { t: 'input'; input: InputState }
   | { t: 'pause'; paused: boolean }
   | { t: 'save' }
+  /** Desce do espaço sobre outro ponto do mundo. */
+  | { t: 'travel'; to: Vec3 }
   | { t: 'buffer'; buffer: ArrayBuffer }
   /** Atalho só de desenvolvimento, usado para gerar as capturas de tela. */
   | { t: 'debug'; teleport: Vec3 };

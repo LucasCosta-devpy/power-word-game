@@ -62,6 +62,9 @@ scope.onmessage = async (e) => {
       case 'save':
         if (sim) scope.postMessage({ t: 'save', data: sim.serialize() });
         break;
+      case 'travel':
+        sim?.travel(msg.to);
+        break;
       case 'debug':
         if (import.meta.env.DEV) sim?.player.teleport(msg.teleport);
         break;

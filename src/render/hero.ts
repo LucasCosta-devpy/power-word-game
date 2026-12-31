@@ -26,7 +26,7 @@ export class Hero {
   private phase = 0;
   private lean = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Object3D) {
     const material = kitMaterial({ local: true, rim: 0.45 });
     const part = (parent: THREE.Object3D, kit: Kit) => {
       const mesh = new THREE.Mesh(kit.build(), material);
@@ -87,6 +87,11 @@ export class Hero {
     this.cape.castShadow = true;
     this.body.add(this.cape);
     scene.add(this.root);
+  }
+
+  /** Posição de um dos olhos no mundo (lado -1 ou 1). */
+  eye(side: number, out: THREE.Vector3) {
+    return this.body.localToWorld(out.set(side * 0.055, 1.875, 0.17));
   }
 
   update(position: THREE.Vector3, yaw: number, mode: PlayerMode, velocity: THREE.Vector3, holding: boolean, punch: number, time: number, dt: number) {

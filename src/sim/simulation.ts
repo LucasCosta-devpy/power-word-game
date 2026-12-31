@@ -4,13 +4,13 @@
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { DEBRIS_MAX, DT, LIFE_RADIUS, SIM_RADIUS, blockIndex, blockKey, keyCoords } from '../shared/constants';
-import { distance, normalize, scale, type Vec3 } from '../shared/math';
+import { add, distance, normalize, scale, sub, type Vec3 } from '../shared/math';
 import {
   ANIMALS_AT, ANIMAL_STRIDE, CARS_AT, CAR_STRIDE, DEBRIS_AT, DEBRIS_STRIDE, EDGE_KEYS, FALLEN_AT, FALLEN_STRIDE, H,
-  PEDS_AT, PED_STRIDE, PedState, SAVE_VERSION, emptyInput, type InputState, type SaveData, type SimEvent,
+  PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, emptyInput, type InputState, type SaveData, type SimEvent,
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
-import { SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
+import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
 import { DebrisPool } from './debris';
@@ -61,7 +61,9 @@ export class Simulation {
       debris: this.debris, vehicles: this.vehicles, props: this.props,
       impact: (c, r, p, d) => this.impact(c, r, p, d),
       shockwave: (c, r, p) => this.shockwave(c, r, p),
-      sweep: (p, v, r) => this.sweep(p, v, r),
+      sweep: (p, v, r) => this.sweep(p, v, r, true),
+      beam: (from, dir) => this.beam(from, dir),
+      breath: (from, dir) => this.breath(from, dir),
       notifyPower: (at, r) => this.pedestrians.notify(at, r, 'power'),
       riderThrown: (x, z) => this.riderThrown(x, z),
     }, SPAWN);
@@ -176,24 +178,117 @@ export class Simulation {
   }
 
   /** Destrói o que estiver no caminho de algo muito rápido. */
-  private sweep(pos: Vec3, vel: Vec3, radius: number): number {
+  private sweep(pos: Vec3, vel: Vec3, radius: number, byPlayer = false): number {
     const speed = Math.hypot(vel.x, vel.y, vel.z);
-    const ahead = { x: pos.x + vel.x * DT * 1.6, y: pos.y + vel.y * DT * 1.6, z: pos.z + vel.z * DT * 1.6 };
+    // Muito rápido, um passo cobre vários metros: examina o caminho em pedaços.
+    const reach = DT * 1.6;
+    const pieces = Math.max(1, Math.min(5, Math.ceil((speed * reach) / (radius * 1.5))));
     let broken = 0;
+    for (let n = 1; n <= pieces; n++) {
+      const t = (reach * n) / pieces;
+      const ahead = { x: pos.x + vel.x * t, y: pos.y + vel.y * t, z: pos.z + vel.z * t };
+      // Acima dos telhados não há no que bater.
+      if (ahead.y < 60) broken += this.strike(ahead, vel, speed, radius, byPlayer);
+    }
+    if (broken > 2) this.pedestrians.notify(pos, 30, 'destruction');
+    return broken;
+  }
+
+  private strike(ahead: Vec3, vel: Vec3, speed: number, radius: number, byPlayer: boolean): number {
+    let broken = 0;
+    if (byPlayer && ahead.y < 3) {
+      this.pedestrians.slots.forEach((p, i) => {
+        if (p && p.state !== PedState.Down && Math.hypot(p.x - ahead.x, p.z - ahead.z) < radius + 0.4) this.pedestrians.knock(i, vel.x * 0.2, vel.z * 0.2);
+      });
+      this.animals.scare(ahead, 6);
+    }
     for (const e of queryBall(this.ctx, ahead, radius)) {
       if (e.type === 'chunk') {
         if (this.destruction.damage(e.i, speed * 0.34, scale(vel, 0.3))) broken++;
       } else if (e.type === 'prop') this.props.topple(e.i, vel);
       else if (e.type === 'car') {
         const car = this.vehicles.slots[e.i];
-        if (!car || car.held || !car.route) continue;
+        // Carros parados só são lançados pelo herói: senão um arremesso os empurraria duas vezes.
+        if (!car || car.held || (!car.route && !byPlayer)) continue;
         this.vehicles.wake(e.i, this.traffic);
-        car.body.applyImpulse(scale(vel, car.body.mass() * 0.5), true);
-        this.vehicles.damage(e.i, speed * 0.6, pos);
+        car.body.applyImpulse(scale(vel, car.body.mass() * Math.min(0.5, 25 / speed)), true);
+        this.vehicles.damage(e.i, Math.min(60, speed * 0.6), ahead);
       }
     }
-    if (broken > 2) this.pedestrians.notify(ahead, 30, 'destruction');
     return broken;
+  }
+
+  /** Visão de calor: fere objetos e construções, nunca pessoas. */
+  private beam(from: Vec3, dir: Vec3): Vec3 {
+    const { R, world, registry } = this.ctx;
+    const hit = world.castRay(new R.Ray(from, dir), 150, true, undefined, undefined, this.player.collider);
+    const end = add(from, scale(dir, hit ? hit.timeOfImpact : 150));
+    const e = hit && registry.get(hit.collider.handle);
+    if (!e || this.stepCount % 5 !== 0) return end;
+    this.ctx.events.push({ t: 'fx', kind: 'spark', x: end.x, y: end.y, z: end.z, s: 1 });
+    if (e.type === 'chunk') this.destruction.damage(e.i, 5, scale(dir, 4));
+    else if (e.type === 'car') {
+      const car = this.vehicles.slots[e.i];
+      if (car && !car.held) {
+        this.vehicles.wake(e.i, this.traffic);
+        this.vehicles.damage(e.i, 9, end);
+      }
+    } else if (e.type === 'prop') this.props.topple(e.i, scale(dir, 6));
+    else if (e.type === 'debris') {
+      const s = this.debris.slots[e.i]!;
+      s.body.setEnabled(true);
+      s.body.applyImpulse(scale(dir, s.body.mass() * 3), true);
+    }
+    this.animals.scare(end, 8);
+    if (this.stepCount % 30 === 0) this.pedestrians.notify(end, 18, 'destruction');
+    return end;
+  }
+
+  /** Super sopro: um cone de vento que arrasta o que encontra e estilhaça vidros. */
+  private breath(from: Vec3, dir: Vec3) {
+    const inCone = (at: Vec3) => {
+      const d = sub(at, from);
+      const length = Math.hypot(d.x, d.y, d.z);
+      return length < 17 && (length < 2.5 || (d.x * dir.x + d.y * dir.y + d.z * dir.z) / length > 0.72);
+    };
+    const push = (strength: number, lift: number): Vec3 => ({ x: dir.x * strength, y: dir.y * strength + lift, z: dir.z * strength });
+    for (const e of queryBall(this.ctx, add(from, scale(dir, 8)), 10)) {
+      if (e.type === 'chunk') {
+        const c = this.destruction.chunk(e.i);
+        if (c && c.kind === ChunkKind.Glass && inCone(c)) this.destruction.damage(e.i, 9, push(9, 1));
+      } else if (e.type === 'car') {
+        const car = this.vehicles.slots[e.i];
+        if (!car || car.held || !inCone(car.body.translation())) continue;
+        this.vehicles.wake(e.i, this.traffic);
+        car.body.applyImpulse(scale(push(17, 5), car.body.mass()), true);
+        car.prevVel = { ...car.body.linvel() };
+        this.vehicles.damage(e.i, 12, from);
+      } else if (e.type === 'debris') {
+        const s = this.debris.slots[e.i]!;
+        if (s.held || !inCone(s.body.translation())) continue;
+        s.body.setEnabled(true);
+        s.body.applyImpulse(scale(push(20, 4), s.body.mass()), true);
+      } else if (e.type === 'prop') {
+        const at = this.props.position(e.i);
+        if (!at || !inCone(at)) continue;
+        const slot = this.props.topple(e.i, push(24, 3));
+        const f = slot === null ? null : this.props.fallen[slot];
+        if (f) f.body.applyImpulse(scale(push(12, 4), f.body.mass()), true);
+      }
+    }
+    this.pedestrians.slots.forEach((p, i) => {
+      if (p && inCone({ x: p.x, y: 1, z: p.z })) this.pedestrians.knock(i, dir.x * 14, dir.z * 14);
+    });
+    this.animals.scare(add(from, scale(dir, 8)), 14);
+    this.pedestrians.notify(from, 35, 'power');
+    this.ctx.events.push({ t: 'fx', kind: 'breath', x: from.x + dir.x, y: from.y - 0.1, z: from.z + dir.z, s: 1, dir });
+  }
+
+  /** Coloca o herói voando sobre outro lugar; o mundo carrega ao redor. */
+  travel(to: Vec3) {
+    this.player.teleport(to);
+    this.player.mode = PlayerMode.Flying;
+    this.player.energy = 100;
   }
 
   /** Golpe concentrado em uma direção. */
@@ -365,6 +460,9 @@ export class Simulation {
     out[H.hint] = p.hint;
     out[H.debris] = this.debris.active;
     out[H.step] = this.stepCount;
+    out[H.turbo] = p.turbo ? 1 : 0;
+    out[H.beam] = p.beaming ? 1 : 0;
+    out[H.bx] = p.beamEnd.x; out[H.by] = p.beamEnd.y; out[H.bz] = p.beamEnd.z;
 
     const pose = (at: number, body: RAPIER.RigidBody) => {
       const t = body.translation();

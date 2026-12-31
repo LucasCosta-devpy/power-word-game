@@ -1,6 +1,6 @@
 /** Herói: movimento, voo e superforça. */
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { PLAYER_FEET, PLAYER_HALF_HEIGHT, PLAYER_RADIUS } from '../shared/constants';
+import { CEILING, PLAYER_FEET, PLAYER_HALF_HEIGHT, PLAYER_RADIUS } from '../shared/constants';
 import { add, clamp, distance, length, lerp, normalize, scale, sub, yawQuat, lerpAngle, type Quat, type Vec3 } from '../shared/math';
 import { Hint, PlayerMode, type InputState } from '../shared/protocol';
 import { GROUPS, queryBall, type SimContext } from './context';
@@ -17,16 +17,24 @@ export interface PlayerHost {
   impact(center: Vec3, radius: number, power: number, dir: Vec3): void;
   shockwave(center: Vec3, radius: number, power: number): void;
   sweep(pos: Vec3, vel: Vec3, radius: number): number;
+  /** Aplica o calor no que o raio encontrar e devolve o ponto final. */
+  beam(from: Vec3, dir: Vec3): Vec3;
+  breath(from: Vec3, dir: Vec3): void;
   notifyPower(at: Vec3, radius: number): void;
   riderThrown(x: number, z: number): void;
 }
 
 const WALK = 7;
 const RUN = 14;
-const FLY = 18;
-const BOOST = 46;
+const SUPER_WALK = 38;
+const SUPER_RUN = 75;
+const FLY = 24;
+const BOOST = 60;
+const SUPER_FLY = 100;
+const SUPER_BOOST = 240;
+/** A partir daqui o voo rompe a barreira do som. */
+const SOUND = 90;
 const GRAVITY = 28;
-const CEILING = 160;
 
 export class Player {
   pos: Vec3;
@@ -39,6 +47,13 @@ export class Player {
   charge = 0;
   punchAnim = 0;
   hint = Hint.None;
+  turbo = false;
+  beaming = false;
+  beamEnd: Vec3 = { x: 0, y: 0, z: 0 };
+  private breathWait = 0;
+  private slamFrom = 0;
+  private boomed = false;
+  private dustWait = 0;
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
   private controller: RAPIER.KinematicCharacterController;
@@ -211,6 +226,34 @@ export class Player {
     if (finisher) this.host.shockwave(add(center, scale(dir, 1)), 3.5, 5);
   }
 
+  private special(input: InputState, dt: number) {
+    if (input.speedPressed) {
+      this.turbo = !this.turbo;
+      this.ctx.events.push({ t: 'toast', text: this.turbo ? 'Supervelocidade ligada' : 'Supervelocidade desligada' });
+      if (this.turbo) this.ctx.events.push({ t: 'fx', kind: 'spark', x: this.pos.x, y: this.pos.y, z: this.pos.z, s: 1 });
+    }
+    const aim = normalize(input.aimDir);
+    // Os dois poderes partem da cabeça e miram onde a câmera aponta.
+    const eyes = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
+    const skip = Math.max(0, (eyes.x - input.aimOrigin.x) * aim.x + (eyes.y - input.aimOrigin.y) * aim.y + (eyes.z - input.aimOrigin.z) * aim.z) + 1;
+    const target = add(input.aimOrigin, scale(aim, skip + 60));
+    const dir = normalize(sub(target, eyes));
+
+    this.beaming = input.beamHeld && this.energy > (this.beaming ? 0.5 : 6);
+    if (this.beaming) {
+      this.energy = Math.max(0, this.energy - 22 * dt);
+      this.yaw = lerpAngle(this.yaw, Math.atan2(aim.x, aim.z), 0.4);
+      this.beamEnd = this.host.beam(eyes, dir);
+    }
+    this.breathWait -= dt;
+    if (input.breathPressed && this.breathWait <= 0 && this.energy >= 22) {
+      this.energy -= 22;
+      this.breathWait = 0.9;
+      this.yaw = Math.atan2(aim.x, aim.z);
+      this.host.breath(eyes, dir);
+    }
+  }
+
   private powers(input: InputState, dt: number) {
     this.cooldown -= dt;
     this.comboTimer -= dt;
@@ -239,6 +282,7 @@ export class Player {
       this.energy -= 20;
       const grounded = this.mode === PlayerMode.Ground;
       this.mode = PlayerMode.Slam;
+      this.slamFrom = this.pos.y;
       this.slamDelay = grounded ? 0.3 : 0.08;
       this.vel = { x: 0, y: grounded ? 15 : 3, z: 0 };
     }
@@ -269,7 +313,9 @@ export class Player {
     if (this.mode === PlayerMode.Flying) {
       const boosting = input.sprint && this.energy > 1 && (wl > 0 || input.up || input.down);
       if (boosting) this.energy = Math.max(0, this.energy - 7 * dt);
-      const speed = boosting ? BOOST : FLY;
+      const speed = this.turbo ? (boosting ? SUPER_BOOST : SUPER_FLY) : boosting ? BOOST : FLY;
+      // Longe do chão a subida acelera, para alcançar o espaço em poucos segundos.
+      const climb = 1 + clamp((this.pos.y - 40) / 80, 0, 2.5);
       // Para frente, voa para onde a câmera olha.
       const flat = Math.hypot(aim.x, aim.z);
       const target = {
@@ -280,18 +326,19 @@ export class Player {
       const tl = Math.max(1, length(target));
       const k = 1 - Math.exp(-4 * dt);
       this.vel.x = lerp(this.vel.x, (target.x / tl) * speed, k);
-      this.vel.y = lerp(this.vel.y, (target.y / tl) * speed, k);
+      this.vel.y = lerp(this.vel.y, (target.y / tl) * speed * climb, k);
       this.vel.z = lerp(this.vel.z, (target.z / tl) * speed, k);
       if (flat > 0.01 && (wl > 0 || length(this.vel) > 6)) this.yaw = lerpAngle(this.yaw, camYaw, 0.2);
     } else if (this.mode === PlayerMode.Slam) {
       const before = this.slamDelay;
       this.slamDelay -= dt;
       if (this.slamDelay > 0) this.vel.y -= GRAVITY * dt;
-      else if (before > 0) this.vel = { x: fwd.x * 4, y: -58, z: fwd.z * 4 };
+      else if (before > 0) this.vel = { x: fwd.x * 4, y: -58 - Math.min(110, this.pos.y * 0.6), z: fwd.z * 4 };
     } else {
       const grounded = this.mode === PlayerMode.Ground;
-      const speed = input.sprint ? RUN : WALK;
-      const k = 1 - Math.exp(-(grounded ? 14 : 2.5) * dt);
+      const speed = this.turbo ? (input.sprint ? SUPER_RUN : SUPER_WALK) : input.sprint ? RUN : WALK;
+      if (this.turbo && wl > 0.1) this.energy = Math.max(0, this.energy - (input.sprint ? 14 : 11) * dt);
+      const k = 1 - Math.exp(-(grounded ? (this.turbo ? 7 : 14) : 2.5) * dt);
       this.vel.x = lerp(this.vel.x, wx * speed, k);
       this.vel.z = lerp(this.vel.z, wz * speed, k);
       this.vel.y = Math.max(-60, this.vel.y - GRAVITY * dt);
@@ -306,6 +353,17 @@ export class Player {
       // Atravessa paredes em alta velocidade, perdendo um pouco de embalo.
       const broken = this.host.sweep(this.pos, this.vel, this.holding ? 2.2 : 1.1);
       if (broken > 0) this.vel = scale(this.vel, Math.max(0.6, Math.pow(0.95, broken)));
+    }
+    const fast = length(this.vel);
+    if (fast > SOUND && !this.boomed) {
+      this.boomed = true;
+      this.ctx.events.push({ t: 'fx', kind: 'boom', x: this.pos.x, y: this.pos.y, z: this.pos.z, s: 1 });
+      this.host.notifyPower(this.pos, 60);
+    } else if (fast < SOUND * 0.7) this.boomed = false;
+    this.dustWait -= dt;
+    if (this.mode === PlayerMode.Ground && fast > 22 && this.dustWait <= 0) {
+      this.dustWait = 0.08;
+      this.ctx.events.push({ t: 'fx', kind: 'dust', x: this.pos.x, y: this.pos.y - PLAYER_FEET + 0.3, z: this.pos.z, s: 0.4 });
     }
     const desired = scale(this.vel, dt);
     this.controller.computeColliderMovement(this.collider, desired, undefined, GROUPS.player);
@@ -328,7 +386,9 @@ export class Player {
     const feet = { x: next.x, y: next.y - PLAYER_FEET + 0.2, z: next.z };
     if (this.mode === PlayerMode.Slam) {
       if (onGround && this.slamDelay <= 0) {
-        this.host.shockwave(feet, 9, 16);
+        // Quanto mais alto o mergulho, maior a cratera.
+        const drop = Math.max(0, this.slamFrom - feet.y);
+        this.host.shockwave(feet, 9 + Math.min(11, drop / 14), 16 + Math.min(10, drop / 25));
         this.mode = PlayerMode.Ground;
         this.vel = { x: 0, y: 0, z: 0 };
       }
@@ -336,7 +396,7 @@ export class Player {
     }
     if (onGround && this.vel.y <= 0.5) {
       if (this.mode !== PlayerMode.Ground && fallSpeed > 23) {
-        this.host.shockwave(feet, 3 + (fallSpeed - 23) * 0.14, 6 + fallSpeed * 0.18);
+        this.host.shockwave(feet, Math.min(16, 3 + (fallSpeed - 23) * 0.14), Math.min(24, 6 + fallSpeed * 0.18));
       } else if (this.mode === PlayerMode.Air && fallSpeed > 12) {
         this.ctx.events.push({ t: 'fx', kind: 'dust', x: feet.x, y: feet.y, z: feet.z, s: 1.5 });
       }
@@ -387,6 +447,7 @@ export class Player {
     }
 
     this.powers(input, dt);
+    this.special(input, dt);
     this.move(input, dt);
     this.collide(dt);
     this.carry(dt);

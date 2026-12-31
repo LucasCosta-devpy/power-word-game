@@ -16,6 +16,9 @@
     <div id="compass"><div><i>▲</i><span></span><b></b></div><div><i>▲</i><span></span><b></b></div><div><i>▲</i><span></span><b></b></div></div>
     <div id="banner"><b></b><span></span></div>
     <div id="crosshair"></div>
+    <div id="speed" hidden></div>
+    <div id="globe-labels"></div>
+    <div id="orbit" hidden><b>ÓRBITA DA TERRA</b><strong id="orbit-over"></strong><span id="orbit-altitude"></span><p id="orbit-hint"></p><p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> sobrevoar · <kbd>Espaço</kbd> afastar · <kbd>Shift</kbd> rápido</p></div>
     <pre id="perf"></pre>
     <div id="toast"></div>
     <div id="hint"></div>
@@ -26,9 +29,13 @@
     </div>
     <div id="powers">
       <div id="power-strength" class="power"><strong>Superforça</strong><span><kbd>Clique</kbd> soco · <kbd>E</kbd> levantar · <kbd>Q</kbd> impacto</span></div>
-      <div id="power-flight" class="power"><strong>Voo</strong><span><kbd>F</kbd> ligar · <kbd>Espaço</kbd>/<kbd>C</kbd> altura · <kbd>Shift</kbd> turbo</span></div>
+      <div id="power-flight" class="power"><strong>Supervoo</strong><span><kbd>F</kbd> ligar · <kbd>Espaço</kbd> até o espaço · <kbd>Shift</kbd> turbo</span></div>
+      <div id="power-speed" class="power"><strong>Supervelocidade</strong><span><kbd>R</kbd> ligar ou desligar</span></div>
+      <div id="power-more" class="power"><strong>Visão de calor · Super sopro</strong><span><kbd>V</kbd>/botão direito · <kbd>G</kbd></span></div>
     </div>
   </div>
+
+  <div id="fade"></div>
 
   <div id="menu" class="screen">
     <h1>SUPERPOWER<small>OPEN WORLD</small></h1>
@@ -55,7 +62,11 @@
       <dt>Clique</dt><dd>soco (o terceiro seguido é mais forte)</dd>
       <dt><kbd>E</kbd></dt><dd>levantar ou soltar carros e objetos</dd>
       <dt>Segurar clique</dt><dd>carregar o arremesso; solte para lançar</dd>
-      <dt><kbd>Q</kbd></dt><dd>impacto no chão</dd>
+      <dt><kbd>Q</kbd></dt><dd>impacto no chão (quanto mais alto, mais forte)</dd>
+      <dt><kbd>R</kbd></dt><dd>supervelocidade, no chão e no ar</dd>
+      <dt><kbd>V</kbd> / botão direito</dt><dd>visão de calor</dd>
+      <dt><kbd>G</kbd></dt><dd>super sopro</dd>
+      <dt>Espaço sem parar</dt><dd>voe até o espaço e veja a Terra</dd>
       <dt><kbd>P</kbd></dt><dd>mostrar ou ocultar o desempenho</dd>
       <dt><kbd>Esc</kbd></dt><dd>pausa</dd>
     </dl>

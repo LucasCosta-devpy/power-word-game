@@ -11,6 +11,7 @@ export class Input {
   enabled = false;
   private keys = new Set<string>();
   private attack = false;
+  private beam = false;
   private edges = emptyInput();
   private lastSpace = 0;
 
@@ -29,15 +30,20 @@ export class Input {
       if (e.code === 'KeyF') this.edges.flyPressed = true;
       if (e.code === 'KeyE') this.edges.grabPressed = true;
       if (e.code === 'KeyQ') this.edges.slamPressed = true;
+      if (e.code === 'KeyR') this.edges.speedPressed = true;
+      if (e.code === 'KeyG') this.edges.breathPressed = true;
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.clear());
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('mousedown', (e) => {
+      if (this.enabled && e.button === 2) this.beam = true;
       if (!this.enabled || e.button !== 0) return;
       this.attack = true;
       this.edges.attackPressed = true;
     });
     window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) this.beam = false;
       if (e.button !== 0 || !this.attack) return;
       this.attack = false;
       this.edges.attackReleased = true;
@@ -52,6 +58,7 @@ export class Input {
   clear() {
     this.keys.clear();
     this.attack = false;
+    this.beam = false;
     this.edges = emptyInput();
   }
 
@@ -70,6 +77,7 @@ export class Input {
       down: this.down('KeyC'),
       sprint: this.down('ShiftLeft', 'ShiftRight'),
       attackHeld: this.attack,
+      beamHeld: this.beam || this.down('KeyV'),
       aimOrigin: { x: aimOrigin.x, y: aimOrigin.y, z: aimOrigin.z },
       aimDir: { x: aimDir.x, y: aimDir.y, z: aimDir.z },
     };

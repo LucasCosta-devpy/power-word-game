@@ -30,6 +30,12 @@ export const PLAYER_FEET = PLAYER_HALF_HEIGHT + PLAYER_RADIUS;
 
 export const DEFAULT_SEED = 1337;
 
+/** Altitude em que o herói deixa a atmosfera e passa para a vista orbital. */
+export const SPACE_ALT = 520;
+export const CEILING = 600;
+/** Camada de nuvens que separa a cidade do espaço. */
+export const CLOUD_ALT = 270;
+
 export const roadCoord = (k: number) => k * PITCH;
 export const blockCenter = (i: number) => i * PITCH + PITCH / 2;
 export const blockIndex = (x: number) => Math.floor(x / PITCH);
