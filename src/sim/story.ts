@@ -5,10 +5,12 @@
 import { LEVEL, MACRO, PITCH, blockCenter, blockIndex } from '../shared/constants';
 import { distance, type Vec3 } from '../shared/math';
 import { MissionId, MISSIONS } from '../shared/missions';
+import type { Incident } from '../shared/protocol';
 import { cityPopulation, fullName, type Person } from '../shared/society';
+import { createRng } from '../shared/rng';
 import { THEMES } from '../shared/themes';
 import { THREATS, ThreatKind, ThreatState, isGang, isLaw, isTransport } from '../shared/threats';
-import { ChunkKind, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
+import { ChunkKind, isCity, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
 import { chunkId } from './destruction';
@@ -86,11 +88,21 @@ export class Story {
   /** Maior nível já anunciado nesta perseguição. */
   private announced = 0;
   private nextCrime = 35;
+  /** Ocorrências espalhadas pelas cidades, esperando alguém chegar. */
+  incidents: (Incident & { ttl: number })[] = [];
+  private nextIncident = 4;
+  private nextIncidentId = 1;
+  private blazes: number[] = [];
+  private listed = '';
+  /** Sorteios à parte, para o mapa não mexer no acaso do resto do mundo. */
+  private dice: ReturnType<typeof createRng>;
   private crime: { threat: number; name: string } | null = null;
   /** Onde o ladrão está, para a seta. */
   crimeAt: Vec3 | null = null;
 
-  constructor(private ctx: SimContext, private host: StoryHost) {}
+  constructor(private ctx: SimContext, private host: StoryHost) {
+    this.dice = createRng((host.seed ^ 0x6d61700a) >>> 0);
+  }
 
   private news(text: string) {
     this.ctx.events.push({ t: 'news', text });
@@ -570,8 +582,75 @@ export class Story {
     this.event = null;
   }
 
+  private addIncident() {
+    const rng = this.dice;
+    const c = this.cityCenter();
+    const p = this.host.player.pos;
+    for (let tries = 0; tries < 12; tries++) {
+      const i = (c.mx + rng.int(-1, 1)) * MACRO + rng.int(-6, 6);
+      const j = (c.mz + rng.int(-1, 1)) * MACRO + rng.int(-6, 6);
+      const [x, z] = [i * PITCH, blockCenter(j)];
+      if (!isCity(i, j) || Math.hypot(x - p.x, z - p.z) < 220) continue;
+      const roll = rng.next();
+      const kind = roll < 0.3 ? 'fogo' : roll < 0.55 ? 'assalto' : roll < 0.8 ? 'gangue' : 'monstro';
+      this.incidents.push({ id: this.nextIncidentId++, kind, x, z, ttl: rng.range(240, 420) });
+      return;
+    }
+  }
+
+  /** O herói chegou: a ocorrência passa a acontecer de verdade. */
+  private materialize(incident: Incident): boolean {
+    const site = { x: incident.x, y: 0, z: incident.z };
+    if (incident.kind === 'assalto') {
+      if (this.crime) return false;
+      this.nextCrime = 0;
+    } else if (incident.kind === 'fogo') {
+      const at = this.building(0, 220, (b) => b.levels >= 2 && Math.hypot(b.x - site.x, b.z - site.z) < 75);
+      if (!at) return false;
+      const tag = this.nextTag++;
+      const [w, d] = [at.b.nx * 1.5 + 0.6, at.b.nz * 1.5 + 0.6];
+      for (const [x, y, z] of [[w, 0.2, 0], [-w, 0.2, 0], [0, 0.2, d], [0, 0.2, -d]] as const) this.host.threats.spawn(ThreatKind.Fire, at.b.x + x, y, at.b.z + z, tag);
+      this.blazes.push(tag);
+      this.ctx.events.push({ t: 'toast', text: 'Fogo! Apague as chamas com os seus poderes.' });
+    } else {
+      this.event = { kind: incident.kind === 'gangue' ? 'gangue' : 'monstro', warning: incident.kind === 'gangue' ? 0.5 : 6, site, threat: 0, age: 0, villain: null, tag: this.nextTag++, kills: 0 };
+    }
+    return true;
+  }
+
+  private updateIncidents(dt: number) {
+    const player = this.host.player.pos;
+    if (!this.calm) {
+      for (const incident of this.incidents) incident.ttl -= dt;
+      this.incidents = this.incidents.filter((i) => i.ttl > 0);
+      if ((this.nextIncident -= dt) <= 0 && this.incidents.length < 6) {
+        this.addIncident();
+        // Os primeiros surgem logo, para o mapa não começar vazio.
+        this.nextIncident = this.incidents.length < 3 ? 2 : this.dice.range(25, 45);
+      }
+      if (!this.mission && !this.event && player.y < 60) {
+        const at = this.incidents.findIndex((i) => Math.hypot(i.x - player.x, i.z - player.z) < 100);
+        if (at >= 0 && this.materialize(this.incidents[at]!)) this.incidents.splice(at, 1);
+      }
+    }
+    this.blazes = this.blazes.filter((tag) => {
+      if (this.host.threats.list.some((t) => t.tag === tag)) return true;
+      this.host.addFame(6);
+      this.news('Incêndio controlado. Os moradores agradecem.');
+      return false;
+    });
+    const list: Incident[] = this.incidents.map(({ id, kind, x, z }) => ({ id, kind, x, z }));
+    if (this.event) list.push({ id: 0, kind: this.event.kind, x: this.event.site.x, z: this.event.site.z });
+    const signature = list.map((i) => `${i.id}${i.kind}`).join();
+    if (signature !== this.listed) {
+      this.listed = signature;
+      this.ctx.events.push({ t: 'incidents', list });
+    }
+  }
+
   update(dt: number) {
     if (this.mission) this.updateMission(dt);
+    this.updateIncidents(dt);
     this.updateEvent(dt);
     this.updatePolice(dt);
     this.updateCrime(dt);

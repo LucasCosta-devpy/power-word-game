@@ -22,6 +22,13 @@ kbd {
   position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px;
   border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 3px #000;
 }
+#minimap { position: absolute; left: 20px; bottom: 112px; width: 176px; height: 176px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); background: var(--panel); }
+#worldmap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--panel); border-radius: 16px; padding: 14px; z-index: 3; }
+#worldmap h3 { margin: 0 0 8px; display: flex; justify-content: space-between; gap: 20px; }
+#worldmap > div { display: flex; gap: 14px; }
+#worldmap canvas { width: min(70vh, 600px); height: min(70vh, 600px); border-radius: 10px; }
+#worldmap ul { list-style: none; margin: 0; padding: 0; width: 230px; font-size: 13px; display: grid; gap: 6px; align-content: start; }
+#worldmap li b { float: right; }
 #vitals { position: absolute; left: 20px; bottom: 20px; width: min(320px, 40vw); display: grid; gap: 8px; }
 .bar { display: grid; grid-template-columns: 68px 1fr 32px; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
 .bar > div { height: 14px; background: var(--panel); border-radius: 7px; overflow: hidden; }

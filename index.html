@@ -39,6 +39,7 @@
       <p><kbd>V</kbd> ou botão direito: poder principal do avatar</p>
       <p><kbd>G</kbd> poder especial do avatar</p>
       <p><kbd>B</kbd> poder supremo: arrasa um bairro (80 de energia)</p>
+      <p><kbd>Tab</kbd> mapa do mundo com os acontecimentos</p>
       <p><kbd>T</kbd> tabela de avatares · <kbd>1</kbd> a <kbd>9</kbd> e <kbd>0</kbd> transformam</p>
       <h4>Missões</h4>
       <p><kbd>M</kbd> quadro de missões de herói e de vilão</p>
@@ -54,6 +55,8 @@
     <pre id="perf"></pre>
     <div id="toast"></div>
     <div id="hint"></div>
+    <canvas id="minimap" width="176" height="176"></canvas>
+    <div id="worldmap" hidden><h3>Mapa do mundo <small><kbd>Tab</kbd> fecha</small></h3><div><canvas id="worldmap-canvas" width="600" height="600"></canvas><ul id="worldmap-events"></ul></div></div>
     <div id="charge" hidden><div id="charge-fill"></div></div>
     <div id="vitals">
       <div class="bar health"><span>VIDA</span><div><div id="health-fill"></div></div><b id="health-value">100</b></div>

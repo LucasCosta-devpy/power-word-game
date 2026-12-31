@@ -13,6 +13,7 @@ import { MissionId } from './shared/missions';
 import { findPerson, fullName } from './shared/society';
 import { isCity } from './shared/worldgen';
 import { Hud } from './ui/hud';
+import { WorldMap } from './ui/map';
 import './style.css';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -20,6 +21,7 @@ const canvas = $<HTMLCanvasElement>('game');
 const input = new Input(canvas);
 const sfx = new Sfx();
 const hud = new Hud();
+const map = new WorldMap();
 
 const settings = {
   quality: (localStorage.getItem('quality') as Quality | null) ?? 'medium',
@@ -238,6 +240,7 @@ function frame(now: number) {
     } else if (e.t === 'toast') hud.toast(e.text);
     else if (e.t === 'card') hud.showCard(e.card);
     else if (e.t === 'news') hud.news(e.text);
+    else if (e.t === 'incidents') map.events = e.list;
     else if (e.t === 'fx') sfx.play(e.kind, e.x, e.y, e.z);
     else if (e.t === 'sound') sfx.animal(e.kind, e.x, e.y, e.z);
   }
@@ -295,6 +298,7 @@ function frame(now: number) {
   hud.updateStatus(s[H.hour]!, s[H.fame]!);
   hud.updateForm(s[H.form]!);
   hud.updateStory(s, time, input.yaw);
+  map.update(s, input.yaw, dt);
   let people = 0;
   let panic = 0;
   for (let at = PEDS_AT; at < ANIMALS_AT; at += PED_STRIDE) {
@@ -425,6 +429,10 @@ async function boot() {
       box.click();
       if (box.checked) sfx.start();
       hud.toast(box.checked ? 'Som ligado' : 'Som desligado');
+    }
+    if (e.code === 'Tab' && playing) {
+      e.preventDefault();
+      map.toggle();
     }
     if (e.code === 'KeyH' && playing) $('commands').hidden = !$('commands').hidden;
     if (e.code === 'KeyT' && playing) {

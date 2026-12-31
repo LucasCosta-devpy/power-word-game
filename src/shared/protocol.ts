@@ -50,7 +50,9 @@ export type SimEvent =
   | { t: 'dent'; car: number; lx: number; ly: number; lz: number; amount: number }
   | { t: 'toast'; text: string }
   | { t: 'card'; card: Card | null }
-  | { t: 'news'; text: string };
+  | { t: 'news'; text: string }
+  /** O que está acontecendo pelo mundo, para o mapa. */
+  | { t: 'incidents'; list: Incident[] };
 
 /** Gesto de quem percebeu o herói. */
 export const enum Gesture { None, Look, Wave, Point, Photo, Cheer, Fear }
@@ -74,6 +76,8 @@ export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, J
 /** Ofício de quem está em serviço, para o uniforme. */
 export const enum Role { Civil, Farmer, Builder, Astronaut }
 export const enum AnimalState { Idle, Walk, Flee, Fly }
+export interface Incident { id: number; kind: 'fogo' | 'assalto' | 'gangue' | 'monstro' | 'vilao' | 'invasao'; x: number; z: number }
+
 export const enum Hint { None = 0, Grab = 1, Throw = 2 }
 
 /** Layout do snapshot: um único Float32Array reaproveitado entre worker e tela. */
