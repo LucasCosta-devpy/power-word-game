@@ -182,6 +182,16 @@ export class People {
         arm[1] = -0.35;
         elbow[1] = -1.9;
         nod = 0.28;
+      } else if (state === PedState.Fight) {
+        // Arma o braço para trás e arremessa; o outro protege o rosto.
+        const cock = (t * 0.45) % 1;
+        lean = cock < 0.7 ? -0.08 : 0.25;
+        arm[1] = cock < 0.7 ? -2.9 + cock * 0.4 : -1.1;
+        elbow[1] = cock < 0.7 ? -0.9 : -0.1;
+        arm[0] = -1.3;
+        elbow[0] = -1.5;
+        spread[0] = spread[1] = 0.2;
+        if (amp < 0.2) { thigh[0] = -0.35; thigh[1] = 0.35; shin[0] = shin[1] = 0.3; }
       } else if (state === PedState.Vendor) {
         arm[0] = -0.3;
         elbow[0] = -1.1;
@@ -190,7 +200,7 @@ export class People {
       }
 
       // Quem percebeu o herói vira a cabeça para ele e gesticula.
-      if (gesture !== Gesture.None && state !== PedState.Down && state !== PedState.Flee && state !== PedState.Cower) {
+      if (gesture !== Gesture.None && state !== PedState.Down && state !== PedState.Flee && state !== PedState.Cower && state !== PedState.Fight) {
         const flat = Math.hypot(hx - x, hz - z);
         let delta = Math.atan2(hx - x, hz - z) - yaw;
         delta = Math.atan2(Math.sin(delta), Math.cos(delta));

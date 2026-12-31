@@ -3,7 +3,7 @@ import { MAX_SHOTS } from '../shared/constants';
 import type { Vec3 } from '../shared/math';
 import type { SimContext } from './context';
 
-export const enum ShotKind { Fire, Rock, Ice, Plasma, Dark, Bullet }
+export const enum ShotKind { Fire, Rock, Ice, Plasma, Dark, Bullet, Pebble }
 
 export interface Shot {
   kind: ShotKind;
@@ -38,7 +38,7 @@ export class Shots {
       const s = this.slots[i];
       if (!s) continue;
       s.ttl -= dt;
-      if (s.kind === ShotKind.Rock) s.vy -= 14 * dt;
+      if (s.kind === ShotKind.Rock || s.kind === ShotKind.Pebble) s.vy -= 14 * dt;
       const speed = Math.hypot(s.vx, s.vy, s.vz);
       const dir = { x: s.vx / speed, y: s.vy / speed, z: s.vz / speed };
       const reach = speed * dt + s.radius * 0.5;

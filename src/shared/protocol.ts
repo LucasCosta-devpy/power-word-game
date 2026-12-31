@@ -66,7 +66,7 @@ export interface Card {
 }
 
 export const enum PlayerMode { Ground = 0, Air = 1, Flying = 2, Slam = 3 }
-export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor }
+export const enum PedState { Walk, Chat, Flee, Cower, Watch, Down, Sit, Phone, Jog, Vendor, Fight }
 export const enum AnimalState { Idle, Walk, Flee, Fly }
 export const enum Hint { None = 0, Grab = 1, Throw = 2 }
 

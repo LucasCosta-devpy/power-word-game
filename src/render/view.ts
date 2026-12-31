@@ -169,7 +169,7 @@ export class GameView {
   }
 
   private updateShots(s: Float32Array) {
-    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff, 0xfff0a0];
+    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff, 0xfff0a0, 0xa49c90];
     let n = 0;
     for (let i = 0; i < MAX_SHOTS; i++) {
       const at = SHOTS_AT + i * SHOT_STRIDE;
@@ -180,7 +180,7 @@ export class GameView {
       this.shots.setMatrixAt(n, this.shotMatrix);
       this.shots.setColorAt(n, this.shotColor.setHex(colors[kind]!));
       n++;
-      if (kind !== 1) this.effects.trail(s[at + 1]!, s[at + 2]!, s[at + 3]!, colors[kind]!, radius * 1.6);
+      if (kind !== 1 && kind !== 6) this.effects.trail(s[at + 1]!, s[at + 2]!, s[at + 3]!, colors[kind]!, radius * 1.6);
     }
     this.shots.count = n;
     this.shots.instanceMatrix.needsUpdate = true;

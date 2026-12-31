@@ -76,6 +76,24 @@ export class Simulation {
       this.addFame(-1.5);
       this.story.offend(2.5);
     };
+    this.pedestrians.findFoe = (x, z) => {
+      let best: Vec3 | null = null;
+      let closest = 32;
+      for (const t of this.threats.slots) {
+        // Pedra não resolve contra gigantes nem contra a nave; e ninguém ataca a polícia.
+        if (!t || !isHostile(t.kind) || t.state === ThreatState.Dying || t.state === ThreatState.Emerging) continue;
+        if (t.kind === ThreatKind.Police || THREATS[t.kind].height > 10 || t.kind === ThreatKind.Ship) continue;
+        const d = Math.hypot(t.x - x, t.z - z);
+        if (d < closest) { closest = d; best = { x: t.x, y: t.y + THREATS[t.kind].height * 0.6, z: t.z }; }
+      }
+      return best;
+    };
+    this.pedestrians.throwStone = (from, at) => {
+      const d = sub(at, from);
+      const time = Math.max(0.2, Math.hypot(d.x, d.z) / 22);
+      // Arco: compensa a queda até o alvo.
+      this.shots.fire(ShotKind.Pebble, from, { x: d.x / time, y: d.y / time + 7 * time, z: d.z / time }, 0.14, 4, false);
+    };
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
     this.player = new Player(this.ctx, {
@@ -253,6 +271,7 @@ export class Simulation {
   private shotStruck(shot: Shot): boolean {
     if (shot.byPlayer) return this.threats.struckBy(shot);
     const p = this.player.pos;
+    if (shot.kind === ShotKind.Pebble && this.threats.struckBy(shot)) return true;
     return Math.hypot(shot.x - p.x, shot.z - p.z) < shot.radius + 0.6 && Math.abs(shot.y - p.y) < shot.radius + 1.2;
   }
 
@@ -261,6 +280,13 @@ export class Simulation {
     if (shot.byPlayer) {
       this.attackedAt = this.stepCount;
       this.powers.landed(shot.kind, at, shot.damage, velocity);
+      return;
+    }
+    if (shot.kind === ShotKind.Pebble) {
+      // Pedrada de morador: incomoda, não quebra nada.
+      this.ctx.events.push({ t: 'fx', kind: 'dust', x: at.x, y: at.y, z: at.z, s: 0.5 });
+      this.threats.hit(at, 0.4, shot.damage);
+      if (distance(at, this.player.pos) < 1.3 && this.fame <= -45) this.player.hurt(2);
       return;
     }
     const dir = normalize(velocity);

@@ -75,6 +75,12 @@ const TALKS = [
   ['O trânsito tá um caos.', 'Derrubaram um prédio?', 'Dizem que foi um soco.', 'Um soco? Sei...'],
 ];
 
+const ARRIVAL = {
+  good: ['É ELE!', 'Olha quem chegou!', 'Aaaah, não acredito!', 'O herói! O herói!', 'Tira foto, tira foto!', 'Gente, corre aqui!'],
+  bad: ['É O VILÃO!', 'Socorro!', 'Ele voltou!', 'Corre, corre!', 'Sai todo mundo!'],
+  fight: ['Aqui não!', 'Vai pra cima dele!', 'Não vou correr!', 'Defende a rua!', 'Toma isso!'],
+};
+
 export class Pedestrians {
   readonly slots: (Ped | null)[] = new Array(MAX_PEDS).fill(null);
   private nextUid = 1;
@@ -85,6 +91,13 @@ export class Pedestrians {
   private memories = new Map<number, string[]>();
   private holding = false;
   get worldSeed() { return this.seed; }
+  /** Inimigo mais próximo que um morador corajoso poderia enfrentar. */
+  findFoe: (x: number, z: number) => Vec3 | null = () => null;
+  throwStone: (from: Vec3, at: Vec3) => void = () => {};
+  /** Para perceber quando o herói chega voando ou correndo. */
+  private heroWas = { x: 0, z: 0 };
+  private aloft = false;
+  private arrivalWait = 8;
 
   constructor(private ctx: SimContext, private seed: number, private hour: () => number, private fame: () => number) {}
 
@@ -242,8 +255,9 @@ export class Pedestrians {
   /** Anuncia um acontecimento; cada pessoa decide como reagir. */
   notify(at: Vec3, radius: number, kind: Danger) {
     const { rng } = this.ctx;
+    let frightened = 0;
     for (const p of this.slots) {
-      if (!p || p.state === PedState.Down) continue;
+      if (!p || p.state === PedState.Down || p.state === PedState.Fight) continue;
       const d = Math.hypot(p.x - at.x, p.z - at.z);
       if (d > radius) continue;
       let state: PedState;
@@ -254,13 +268,56 @@ export class Pedestrians {
         else continue;
       } else {
         p.danger = { x: at.x, z: at.z, age: 0 };
-        if (p.curiosity > 0.85 && d > radius * 0.55) state = PedState.Watch;
+        if ((kind === 'villain' || kind === 'alien') && d < 30 && this.wouldFight(p)) state = PedState.Fight;
+        else if (p.curiosity > 0.85 && d > radius * 0.55) state = PedState.Watch;
         else if (p.bravery < 0.2) state = PedState.Cower;
         else state = PedState.Flee;
+        if (state !== PedState.Watch) frightened++;
       }
       if (p.state === state) { p.timer = Math.max(p.timer, 4); continue; }
-      const pool = state === PedState.Flee ? THREAT_LINES[kind] ?? LINES.flee : state === PedState.Cower ? LINES.cower : LINES.watch;
+      const pool = state === PedState.Fight ? ARRIVAL.fight : state === PedState.Flee ? THREAT_LINES[kind] ?? LINES.flee : state === PedState.Cower ? LINES.cower : LINES.watch;
       p.pending = { state, delay: rng.range(0.1, 0.8), line: rng.chance(0.45) ? rng.pick(pool) : null };
+    }
+    if (frightened >= 3) this.ctx.events.push({ t: 'fx', kind: 'scream', x: at.x, y: 1.5, z: at.z, s: 1 });
+  }
+
+  /** Adultos corajosos não fogem. */
+  private wouldFight(p: Ped) {
+    if (p.bravery < 0.72) return false;
+    const who = findPerson(this.seed, p.person);
+    return !!who && who.age >= 18 && who.age < 62;
+  }
+
+  /** O herói acabou de pousar (ou frear) no meio das pessoas. */
+  private arrival(player: Vec3) {
+    const near = this.list.filter((p) => p.state !== PedState.Down && p.state !== PedState.Fight && Math.hypot(p.x - player.x, p.z - player.z) < 26);
+    if (near.length < 2) return;
+    const { rng } = this.ctx;
+    const fame = this.fame();
+    const feared = fame <= -20;
+    for (const p of near) {
+      const fights = fame <= -45 && this.wouldFight(p);
+      const state = fights ? PedState.Fight : feared ? PedState.Flee : PedState.Watch;
+      const line = rng.chance(0.5) ? rng.pick(fights ? ARRIVAL.fight : feared ? ARRIVAL.bad : ARRIVAL.good) : null;
+      p.pending = { state, delay: rng.range(0.05, 1.2), line };
+      if (feared) p.danger = { x: player.x, z: player.z, age: 0 };
+      else { p.gesture = rng.pick([Gesture.Cheer, Gesture.Wave, Gesture.Photo, Gesture.Point]); p.gestureTime = rng.range(4, 8); }
+    }
+    this.ctx.events.push({ t: 'fx', kind: feared ? 'scream' : 'cheer', x: player.x, y: 1.5, z: player.z, s: 1 });
+  }
+
+  private watchArrival(dt: number, player: Vec3) {
+    const speed = Math.hypot(player.x - this.heroWas.x, player.z - this.heroWas.z) / dt;
+    this.heroWas = { x: player.x, z: player.z };
+    this.arrivalWait -= dt;
+    // Teleportes dão um salto impossível: não contam como chegada.
+    if (player.y > 5 || (speed > 18 && speed < 600)) this.aloft = true;
+    else if (this.aloft && player.y < 2 && speed < 7) {
+      this.aloft = false;
+      if (this.arrivalWait <= 0) {
+        this.arrivalWait = 25;
+        this.arrival(player);
+      }
     }
   }
 
@@ -371,13 +428,14 @@ export class Pedestrians {
     if (!who) return;
     const { rng } = this.ctx;
     const distance = Math.hypot(p.x - player.x, p.z - player.z);
-    const danger = p.state === PedState.Flee || p.state === PedState.Cower;
+    const fighting = p.state === PedState.Fight;
+    const danger = fighting || p.state === PedState.Flee || p.state === PedState.Cower;
     const sees = seesHero(distance, player.y - 1);
     const guardian = danger && who.age < 13 ? this.relativeNear(p, who, (r) => r.age > 17) : null;
     const child = danger && who.children.length ? this.relativeNear(p, who, (r) => r.age < 13) : null;
     const name = (ped: Ped | null) => (ped ? findPerson(this.seed, ped.person)!.first : null);
     const percept: Percept = {
-      person: who, routine: routine(who, this.hour()), danger, distance, altitude: player.y - 1,
+      person: who, routine: routine(who, this.hour()), danger, fighting, distance, altitude: player.y - 1,
       holding: this.holding, fame: this.fame(), guardian: name(guardian), child: name(child),
       fallenNear: danger && this.slots.some((o) => o !== null && o.state === PedState.Down && Math.hypot(o.x - p.x, o.z - p.z) < 6),
       whim: rng.next(),
@@ -425,7 +483,7 @@ export class Pedestrians {
     const state: Record<PedState, string> = {
       [PedState.Walk]: leader ? `Caminhando com ${this.nameOf(leader)}` : now.text, [PedState.Chat]: 'Conversando', [PedState.Flee]: 'Fugindo',
       [PedState.Cower]: 'Se protegendo', [PedState.Watch]: 'Olhando para você', [PedState.Down]: 'Caído no chão', [PedState.Sit]: 'Descansando no banco',
-      [PedState.Phone]: 'No celular', [PedState.Jog]: 'Correndo para se exercitar', [PedState.Vendor]: 'Vendendo no carrinho',
+      [PedState.Phone]: 'No celular', [PedState.Jog]: 'Correndo para se exercitar', [PedState.Vendor]: 'Vendendo no carrinho', [PedState.Fight]: 'Enfrentando o perigo',
     };
     const where = (s: { i: number; j: number }) => {
       const [li, lj] = [localOf(s.i), localOf(s.j)];
@@ -447,6 +505,7 @@ export class Pedestrians {
   update(dt: number, step: number, player: Vec3, hazards: { x: number; y: number; z: number; vx: number; vz: number; r: number }[], holding = false) {
     this.holding = holding;
     this.sayCooldown -= dt;
+    this.watchArrival(dt, player);
     const { rng } = this.ctx;
     this.slots.forEach((p, i) => {
       if (!p) return;
@@ -469,7 +528,8 @@ export class Pedestrians {
         p.pending.delay -= d;
         if (p.pending.delay <= 0) {
           p.state = p.pending.state;
-          p.timer = p.state === PedState.Watch ? rng.range(3, 6) : rng.range(5, 9);
+          p.timer = p.state === PedState.Watch ? rng.range(4, 9) : p.state === PedState.Fight ? rng.range(12, 20) : rng.range(5, 9);
+          if (p.state === PedState.Fight) p.talk = rng.range(0.5, 1.5);
           p.detour = 0;
           if (p.pending.line) this.say(i, p.pending.line);
           p.pending = null;
@@ -511,9 +571,30 @@ export class Pedestrians {
           break;
         }
         case PedState.Watch:
-          p.yaw = lerpAngle(p.yaw, Math.atan2(player.x - p.x, player.z - p.z), Math.min(1, d * 6));
+          // Os curiosos se aproximam e formam uma rodinha.
+          if (p.curiosity > 0.45 && toPlayer > 4.5 && toPlayer < 26 && player.y < 3 && this.fame() > -20) this.walkToward(p, Math.atan2(player.x - p.x, player.z - p.z), 2.4, d, check);
+          else p.yaw = lerpAngle(p.yaw, Math.atan2(player.x - p.x, player.z - p.z), Math.min(1, d * 6));
           if (p.timer <= 0) this.resume(p);
           break;
+        case PedState.Fight: {
+          const foe = this.findFoe(p.x, p.z) ?? (this.fame() <= -45 && toPlayer < 30 ? player : null);
+          if (!foe || p.timer <= 0) {
+            if (foe) { p.state = PedState.Flee; p.timer = 6; }
+            else this.resume(p);
+            break;
+          }
+          const gap = Math.hypot(foe.x - p.x, foe.z - p.z);
+          const toward = Math.atan2(foe.x - p.x, foe.z - p.z);
+          if (gap > 11) this.walkToward(p, toward, 3.8, d, check);
+          else if (gap < 4) this.walkToward(p, toward + Math.PI, 2.6, d, check);
+          else p.yaw = lerpAngle(p.yaw, toward, Math.min(1, d * 8));
+          if ((p.talk -= d) <= 0 && gap < 16) {
+            p.talk = rng.range(1.6, 2.8);
+            this.throwStone({ x: p.x + Math.sin(p.yaw) * 0.5, y: 1.7, z: p.z + Math.cos(p.yaw) * 0.5 }, foe);
+            if (rng.chance(0.2)) this.say(i, rng.pick(ARRIVAL.fight));
+          }
+          break;
+        }
         case PedState.Cower:
           if (p.timer <= 0) this.resume(p);
           break;

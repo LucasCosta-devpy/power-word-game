@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PLAYER_FEET } from '../src/shared/constants';
 import { MissionId, MISSIONS } from '../src/shared/missions';
-import { H, SNAPSHOT_LENGTH, THREATS_AT, emptyInput, type InputState, type SimEvent } from '../src/shared/protocol';
+import { H, PedState, SNAPSHOT_LENGTH, THREATS_AT, emptyInput, type InputState, type SimEvent } from '../src/shared/protocol';
 import { THREATS, ThreatKind, ThreatState } from '../src/shared/threats';
 import { chunkId } from '../src/sim/destruction';
 import { Simulation } from '../src/sim/simulation';
@@ -154,5 +154,36 @@ describe('ameaças', () => {
     for (let n = 0; n < 6; n++) { run(sim, 1, { attackPressed: true, ...aim }); run(sim, 40, aim); }
     expect(sim.fame).toBeGreaterThan(-20);
     expect(sim.story.wanted).toBe(0);
+  });
+});
+
+describe('reação das pessoas', () => {
+  it('os corajosos enfrentam o vilão a pedradas', async () => {
+    const sim = await create();
+    const ped = sim.pedestrians.list.find((p) => p.state !== PedState.Down)!;
+    ped.bravery = 0.99;
+    const who = sim.pedestrians.list.filter((p) => p !== ped);
+    for (const p of who) p.bravery = 0.99;
+    const villain = sim.threats.spawn(ThreatKind.Piro, ped.x + 8, 0, ped.z)!;
+    villain.stun = 99;
+    const before = villain.hp;
+    run(sim, 60 * 8);
+    expect(sim.pedestrians.list.some((p) => p.state === PedState.Fight)).toBe(true);
+    expect(villain.hp).toBeLessThan(before);
+  });
+
+  it('há gritaria quando o herói chega voando', async () => {
+    const sim = await create();
+    run(sim, 60 * 9);
+    const [a, b] = sim.pedestrians.list;
+    for (const p of [a!, b!]) { p.x = 4; p.z = 30; }
+    sim.player.teleport({ x: 0, y: 12, z: 30 });
+    sim.player.mode = 2;
+    run(sim, 2);
+    sim.player.teleport({ x: 0, y: PLAYER_FEET + 0.05, z: 30 });
+    sim.player.mode = 0;
+    events.length = 0;
+    run(sim, 30);
+    expect(events.some((e) => e.t === 'fx' && e.kind === 'cheer')).toBe(true);
   });
 });

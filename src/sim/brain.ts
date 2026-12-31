@@ -9,6 +9,8 @@ export interface Percept {
   person: Person;
   routine: Routine;
   danger: boolean;
+  /** Decidiu não fugir. */
+  fighting?: boolean;
   /** Distância horizontal até o herói e altura dele. */
   distance: number;
   altitude: number;
@@ -61,6 +63,7 @@ const tree: Node = branch(
   'Decidir', always,
   branch(
     'Há perigo?', (c) => c.danger,
+    leaf('Enfrentar', (c) => !!c.fighting, () => ({ thought: 'Alguém tem que defender esta rua.' })),
     leaf('Correr para a família', (c) => isChild(c) && !!c.guardian, (c) => ({ thought: `Quero ficar perto de ${c.guardian}!`, say: `${c.guardian!.split(' ')[0]}, me espera!` })),
     leaf('Proteger o filho', (c) => !!c.child, (c) => ({ thought: `Primeiro ${c.child}. Depois eu penso em mim.`, say: 'Vem comigo, rápido!' })),
     leaf('Ajudar quem caiu', (c) => c.fallenNear && c.person.bravery > 0.75 && !isChild(c), () => ({ thought: 'Não vou deixar essa pessoa no chão.', say: 'Levanta, eu te ajudo!' })),
