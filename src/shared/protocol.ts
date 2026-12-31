@@ -81,7 +81,7 @@ export const H = {
   hour: 22, fame: 23, form: 24,
   /** Missão atual (-1 = nenhuma), andamento, tempo restante e alvo da seta. */
   mission: 25, mdone: 26, mtotal: 27, mtime: 28, mx: 29, my: 30, mz: 31, marker: 32,
-  /** Estrelas de procurado, 0 a 3. */
+  /** Estrelas de procurado, 0 a 5. */
   wanted: 33, size: 34,
 } as const;
 

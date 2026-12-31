@@ -3,7 +3,7 @@ import { MAX_SHOTS } from '../shared/constants';
 import type { Vec3 } from '../shared/math';
 import type { SimContext } from './context';
 
-export const enum ShotKind { Fire, Rock, Ice, Plasma, Dark, Bullet, Pebble }
+export const enum ShotKind { Fire, Rock, Ice, Plasma, Dark, Bullet, Pebble, Shell }
 
 export interface Shot {
   kind: ShotKind;

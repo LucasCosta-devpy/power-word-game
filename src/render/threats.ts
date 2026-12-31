@@ -25,6 +25,10 @@ const HUMANS: Partial<Record<ThreatKind, Form>> = {
   [ThreatKind.GangBlue]: style(FormId.Aurora, 1.04, { suit: 0x2456b8, dark: 0x161d2e, accent: 0x1a1a1a, hair: 0xd9c38a, cape: null, extra: 'none' }),
   [ThreatKind.Demolisher]: style(FormId.Basalto, 2, { suit: 0xd99a1c, dark: 0x3a3a40, accent: 0xff3b1f, skin: 0x6c7078, hair: 0x3a3a40, bulk: 1.5 }),
   [ThreatKind.Specter]: style(FormId.Umbra, 1.2, { suit: 0x0f2a2e, dark: 0x061417, accent: 0x41ffd0, skin: 0x7fb8b0, cape: 0x0a1f24 }),
+  [ThreatKind.Swat]: style(FormId.Aurora, 1.08, { suit: 0x14171d, dark: 0x0b0d11, accent: 0x3a404c, hair: 0x0b0d11, cape: null, bulk: 1.25, extra: 'police' }),
+  [ThreatKind.Soldier]: style(FormId.Aurora, 1.04, { suit: 0x56603a, dark: 0x363d25, accent: 0x2c3120, hair: 0x39402a, cape: null, bulk: 1.15, extra: 'police' }),
+  [ThreatKind.SuperSoldier]: style(FormId.Basalto, 1.3, { suit: 0x8b95a5, dark: 0x2b313c, accent: 0x38d6ff, skin: 0xc8d0dc, hair: 0x2b313c, bulk: 1.3 }),
+  [ThreatKind.Robber]: style(FormId.Aurora, 1, { suit: 0x1b1b1f, dark: 0x101013, accent: 0x1b1b1f, hair: 0x101013, cape: null, extra: 'none' }),
   [ThreatKind.Victim]: style(FormId.Aurora, 0.95, { suit: 0xd9638f, dark: 0x2f3b55, accent: 0x2f3b55, cape: null, extra: 'none' }),
 };
 
@@ -138,6 +142,36 @@ function ship(material: THREE.Material) {
   return { root, lights: mesh(root, lights, material) };
 }
 
+/** Tanque: casco, esteiras, torre e canhão. */
+function tank(material: THREE.Material) {
+  const root = new THREE.Group();
+  const hull = new Kit().box(0, 1.15, 0, 3.6, 1, 6.2, 0x515a35, K.metal + F).box(0, 1.75, -0.2, 3, 0.4, 4.6, 0x47502f, K.metal + F);
+  for (const s of [-1, 1]) {
+    hull.box(s * 1.95, 0.65, 0, 0.75, 1.2, 6.6, 0x23251c, K.plain + F);
+    for (let z = -2.6; z <= 2.6; z += 1.3) hull.add(new THREE.CylinderGeometry(0.52, 0.52, 0.8, 12).rotateZ(Math.PI / 2).translate(s * 1.97, 0.6, z), 0x3a3d2c, K.metal + F);
+  }
+  mesh(root, hull, material);
+  const turret = new Kit().box(0, 2.45, -0.4, 2.3, 0.9, 2.6, 0x59633b, K.metal + F).box(0, 3, -0.9, 0.8, 0.25, 0.8, 0x363d25, K.metal + F);
+  turret.add(new THREE.CylinderGeometry(0.2, 0.24, 3.8, 10).rotateX(Math.PI / 2).translate(0, 2.45, 2.7), 0x363d25, K.metal + F);
+  mesh(root, turret, material);
+  return root;
+}
+
+/** Helicóptero militar; o rotor gira à parte. */
+function heli(material: THREE.Material) {
+  const root = new THREE.Group();
+  const body = new Kit().loft('z', [[-1.8, 0.5, 0.55], [-0.6, 1.15, 1.1], [1.2, 1.1, 1.05], [2.6, 0.45, 0.5]].map(([z, a, b]) => ({ at: [0, 1.2, z!], a: a!, b: b! })), 0x3c4632, K.metal + F, 14);
+  body.loft('z', [[-6, 0.14, 0.18], [-1.6, 0.4, 0.42]].map(([z, a, b]) => ({ at: [0, 1.5, z!], a: a!, b: b! })), 0x3c4632, K.metal + F, 8);
+  body.box(0, 1.45, 1.75, 1.2, 0.6, 0.9, 0x1a2a38, K.darkGlass + F).box(0, 2.2, -6, 0.1, 1.5, 0.55, 0x3c4632, K.metal + F);
+  for (const s of [-1, 1]) body.box(s * 1.05, 0, 0.3, 0.12, 0.12, 3.4, 0x202024, K.metal + F).box(s * 0.85, 0.35, 0.3, 0.1, 0.7, 0.1, 0x202024, K.metal + F);
+  mesh(root, body, material);
+  const rotor = new THREE.Group();
+  rotor.position.y = 2.55;
+  mesh(rotor, new Kit().box(0, 0, 0, 9, 0.06, 0.34, 0x202024, K.plain + F).box(0, 0, 0, 0.34, 0.06, 9, 0x202024, K.plain + F), material);
+  root.add(rotor);
+  return { root, rotor };
+}
+
 interface View { uid: number; kind: ThreatKind; root: THREE.Object3D; hero?: Hero; beast?: Beast; lights?: THREE.Object3D; x: number; y: number; z: number; speed: number }
 
 export class ThreatViews {
@@ -171,6 +205,16 @@ export class ThreatViews {
       view.lights = s.lights;
     } else if (kind === ThreatKind.Van) {
       mesh(view.root, carKit(CarType.Van, 0x17181d, true), this.material, 0, 1.1, 0);
+    } else if (kind === ThreatKind.SwatVan) {
+      mesh(view.root, carKit(CarType.Van, 0x171c26, true), this.material, 0, 1.1, 0);
+    } else if (kind === ThreatKind.ArmyTruck) {
+      mesh(view.root, carKit(CarType.Van, 0x56603a, true), this.material, 0, 1.25, 0).scale.set(1.15, 1.15, 1.15);
+    } else if (kind === ThreatKind.Tank) {
+      view.root.add(tank(this.material));
+    } else if (kind === ThreatKind.Heli) {
+      const h = heli(this.material);
+      view.root.add(h.root);
+      view.lights = h.rotor;
     } else if (kind === ThreatKind.PoliceCar) {
       mesh(view.root, carKit(CarType.Sedan, 0x1b2f5e, true), this.material, 0, 0.74, 0);
       mesh(view.root, new Kit().box(0, 0, 0, 1.3, 0.08, 0.34, 0xf2f3f5, K.plain + F), this.material, 0, 1.5, -0.1);
@@ -201,7 +245,7 @@ export class ThreatViews {
     const dying = state === ThreatState.Dying;
     const attack = state === ThreatState.Attacking;
     if (v.hero) {
-      const flies = v.kind === ThreatKind.Vendaval || v.kind === ThreatKind.Guardian;
+      const flies = v.kind === ThreatKind.Vendaval || v.kind === ThreatKind.Guardian || (v.kind === ThreatKind.SuperSoldier && y > 1.5);
       const victim = v.kind === ThreatKind.Victim;
       this.position.set(0, PLAYER_FEET, 0);
       v.hero.update(this.position, 0, flies ? PlayerMode.Flying : PlayerMode.Ground, this.velocity, victim && Math.sin(time * 4 + v.uid) > -0.3, attack ? 1 : 0, time, dt);
@@ -227,6 +271,9 @@ export class ThreatViews {
     } else if (v.kind === ThreatKind.Ship) {
       v.lights!.rotation.y = time * 1.4;
       v.root.rotation.set(dying ? time % 6 : Math.sin(time) * 0.04, time * 0.15, Math.cos(time * 0.8) * 0.04);
+    } else if (v.kind === ThreatKind.Heli) {
+      v.lights!.rotation.y = time * 28;
+      v.root.rotation.set(dying ? 0.5 : 0.08, dying ? time * 6 : yaw, 0, 'YXZ');
     } else if (v.kind === ThreatKind.PoliceCar) {
       const on = Math.floor(time * 6) % 2;
       v.lights!.children.forEach((c, i) => (c.visible = i === on));

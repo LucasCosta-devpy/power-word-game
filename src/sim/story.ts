@@ -7,7 +7,7 @@ import { distance, type Vec3 } from '../shared/math';
 import { MissionId, MISSIONS } from '../shared/missions';
 import { cityPopulation, fullName, type Person } from '../shared/society';
 import { THEMES } from '../shared/themes';
-import { THREATS, ThreatKind, ThreatState, isGang } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isGang, isLaw, isTransport } from '../shared/threats';
 import { ChunkKind, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
@@ -26,6 +26,8 @@ export interface StoryHost {
   fame(): number;
   addFame(delta: number): void;
   remember(person: number, text: string): void;
+  /** Assalta um passante entre as duas distâncias. */
+  mug(min: number, max: number): { x: number; z: number; name: string } | null;
 }
 
 type EventKind = 'vilao' | 'monstro' | 'invasao' | 'gangue';
@@ -48,6 +50,20 @@ export interface MissionState {
 const FIRST_EVENT = 75;
 /** Fama a partir da qual a polícia é chamada. */
 const WANTED_FAME = -30;
+/** Quanto calor vale cada estrela. */
+const STAR_HEAT = [9, 22, 40, 60, 80];
+/** O que cada nível põe na rua: [tipo, quantos ao mesmo tempo]. */
+const FORCES: [ThreatKind, number][][] = [
+  [[ThreatKind.PoliceCar, 1]],
+  [[ThreatKind.PoliceCar, 2]],
+  [[ThreatKind.SwatVan, 2], [ThreatKind.PoliceCar, 1]],
+  [[ThreatKind.Tank, 1], [ThreatKind.Heli, 1], [ThreatKind.ArmyTruck, 2]],
+  [[ThreatKind.SuperSoldier, 4], [ThreatKind.Tank, 2], [ThreatKind.Heli, 1], [ThreatKind.ArmyTruck, 1]],
+];
+const ESCALATION = [
+  '', 'Reforço policial a caminho.', 'Nível 3: a Tropa de Choque entrou em ação.',
+  'O governo chamou o Exército: tanques e helicóptero nas ruas!', 'Nível máximo: os supersoldados do Projeto Égide foram ativados!',
+];
 const VILLAIN_KINDS = [ThreatKind.Piro, ThreatKind.Golias, ThreatKind.Vendaval, ThreatKind.Demolisher, ThreatKind.Specter];
 const ORIGINS = [
   'sobreviveu a uma explosão no laboratório e nunca mais foi a mesma pessoa',
@@ -67,6 +83,12 @@ export class Story {
   private dispatch = 0;
   private called = false;
   private outOfSight = 0;
+  /** Maior nível já anunciado nesta perseguição. */
+  private announced = 0;
+  private nextCrime = 35;
+  private crime: { threat: number; name: string } | null = null;
+  /** Onde o ladrão está, para a seta. */
+  crimeAt: Vec3 | null = null;
 
   constructor(private ctx: SimContext, private host: StoryHost) {}
 
@@ -78,9 +100,9 @@ export class Story {
     this.ctx.events.push({ t: 'fx', kind, x: at.x, y: at.y, z: at.z, s: 1 });
   }
 
-  /** Quanto o herói assustou a cidade há pouco, de 0 a 3. */
+  /** Quanto o herói assustou a cidade há pouco, de 0 a 5. */
   get wanted() {
-    return this.heat > 40 ? 3 : this.heat > 22 ? 2 : this.heat > 9 ? 1 : 0;
+    return STAR_HEAT.filter((h) => this.heat > h).length;
   }
 
   /** As estrelas de procurado: só contam contra quem já é vilão. */
@@ -90,7 +112,7 @@ export class Story {
 
   /** Chamado quando o herói faz algo que assusta a cidade. */
   offend(amount: number) {
-    this.heat = Math.min(60, this.heat + amount);
+    this.heat = Math.min(100, this.heat + amount);
   }
 
   private cityCenter() {
@@ -290,7 +312,11 @@ export class Story {
     const def = THREATS[t.kind];
     if (byHero && t.kind !== ThreatKind.Van && t.kind !== ThreatKind.Fire) this.host.addFame(def.fame);
     if (byHero && this.event?.tag === t.tag && isGang(t.kind)) this.event.kills++;
-    if (t.kind === ThreatKind.Police) this.offend(6);
+    if (isLaw(t.kind) && byHero) this.offend(THREATS[t.kind].hp > 400 ? 10 : 5);
+    if (t.kind === ThreatKind.Robber && this.crime?.threat === t.uid && byHero) {
+      this.news(`Ladrão contido. ${this.crime.name} recuperou o que perdeu.`);
+      this.crime = null;
+    }
     if (def.boss && t.kind !== ThreatKind.Van) this.news(`${def.name} foi derrotad${t.kind === ThreatKind.Ship || t.kind === ThreatKind.Guardian ? 'a' : 'o'}!`);
     if (this.event?.threat === t.uid) {
       if (this.event.villain) this.host.remember(this.event.villain.id, 'Você me deteve. Talvez tenha sido melhor assim.');
@@ -395,42 +421,94 @@ export class Story {
 
   private dismiss(text: string) {
     const threats = this.host.threats;
-    for (const t of threats.list) {
-      if (t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar) threats.slots[threats.slots.indexOf(t)] = null;
-    }
+    for (const t of threats.list) if (isLaw(t.kind)) threats.slots[threats.slots.indexOf(t)] = null;
     this.heat = Math.min(this.heat, 6);
     this.called = false;
+    this.announced = 0;
     this.ctx.events.push({ t: 'toast', text });
   }
 
   /**
    * A polícia só vem atrás de um vilão: alguém chama, a viatura leva um tempo
-   * para chegar pelas ruas e desiste quando perde o herói de vista.
+   * para chegar pelas ruas e desiste quando perde o herói de vista. Quanto mais
+   * o vilão apronta, mais pesada fica a resposta.
    */
   private updatePolice(dt: number) {
-    this.heat = Math.max(0, this.heat - dt * 0.35);
     const threats = this.host.threats;
-    const police = threats.list.filter((t) => t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar);
+    const law = threats.list.filter((t) => isLaw(t.kind));
     const player = this.host.player.pos;
+    const gap = (t: Threat) => Math.hypot(t.x - player.x, t.z - player.z);
+    // Com a tropa em cima, o susto demora a passar.
+    this.heat = Math.max(0, this.heat - dt * (law.some((t) => gap(t) < 60) ? 0.1 : 0.35));
     const wanted = this.stars;
-    const lost = police.length > 0 && police.every((t) => Math.hypot(t.x - player.x, t.z - player.z) > 110);
+    const lost = law.length > 0 && law.every((t) => gap(t) > 110);
     this.outOfSight = lost ? this.outOfSight + dt : 0;
-    if (police.length && (wanted === 0 || this.outOfSight > 8)) return this.dismiss(wanted ? 'A polícia perdeu você de vista.' : 'A polícia encerrou a perseguição.');
-    for (const t of police) t.goal = { x: player.x, y: 0, z: player.z };
-    if (!wanted) { this.called = false; return; }
+    if (law.length && (wanted === 0 || this.outOfSight > 8)) return this.dismiss(wanted ? 'A polícia perdeu você de vista.' : 'A polícia encerrou a perseguição.');
+    for (const t of law) t.goal = { x: player.x, y: 0, z: player.z };
+    if (!wanted) { this.called = false; this.announced = 0; return; }
     if (!this.called) {
       this.called = true;
+      this.announced = 1;
       this.dispatch = 12;
       this.ctx.events.push({ t: 'toast', text: 'Alguém chamou a polícia. As viaturas estão a caminho.' });
       return;
     }
-    if ((this.dispatch -= dt) > 0 || police.filter((t) => t.kind === ThreatKind.PoliceCar).length >= wanted) return;
-    this.dispatch = 22;
+    if (wanted > this.announced) {
+      this.announced = wanted;
+      if (wanted >= 4) this.news(ESCALATION[wanted - 1]!);
+      else this.ctx.events.push({ t: 'toast', text: ESCALATION[wanted - 1]! });
+      this.dispatch = Math.min(this.dispatch, 5);
+    }
+    if ((this.dispatch -= dt) > 0) return;
+    this.dispatch = wanted >= 4 ? 7 : 16;
+    // Não adianta mandar mais gente se a rua já está cheia.
+    const troops = law.filter((t) => !isTransport(t.kind) && t.kind !== ThreatKind.Tank && t.kind !== ThreatKind.Heli).length;
+    for (const [kind, quota] of FORCES[wanted - 1]!) {
+      if (law.filter((t) => t.kind === kind).length >= quota || (isTransport(kind) && troops >= 12)) continue;
+      return this.deploy(kind);
+    }
+  }
+
+  private deploy(kind: ThreatKind) {
+    const threats = this.host.threats;
+    if (kind === ThreatKind.Heli || kind === ThreatKind.SuperSoldier) {
+      // Chegam pelo ar, de longe.
+      const at = this.away(70, 100);
+      const t = threats.spawn(kind, at.x, 45, at.z, 1);
+      if (t && kind === ThreatKind.SuperSoldier) this.dispatch = 2;
+      return;
+    }
     const at = this.roadFar();
     if (!at) return;
-    const car = threats.spawn(ThreatKind.PoliceCar, at.x, 0, at.z, 1);
-    if (car) car.dir = at.dir;
+    const t = threats.spawn(kind, at.x, 0, at.z, 1);
+    if (t) t.dir = at.dir;
     this.sound('siren', { x: at.x, y: 1, z: at.z });
+  }
+
+  /** Crimes miúdos do dia a dia: um assalto perto de quem pode impedir. */
+  private updateCrime(dt: number) {
+    const threats = this.host.threats;
+    const player = this.host.player.pos;
+    if (this.crime) {
+      const t = threats.find(this.crime.threat);
+      if (!t) {
+        this.crime = null;
+        this.crimeAt = null;
+        this.ctx.events.push({ t: 'toast', text: 'O ladrão escapou.' });
+      } else this.crimeAt = t.state === ThreatState.Dying ? null : { x: t.x, y: 1, z: t.z };
+      return;
+    }
+    this.crimeAt = null;
+    if (this.calm || this.mission || this.event || (this.nextCrime -= dt) > 0) return;
+    this.nextCrime = this.ctx.rng.range(50, 100);
+    if (player.y > 30) return;
+    const victim = this.host.mug(8, 45);
+    if (!victim) return;
+    const thief = threats.spawn(ThreatKind.Robber, victim.x + 1.2, 0, victim.z + 0.8, this.nextTag++);
+    if (!thief) return;
+    thief.goal = { x: victim.x, y: 0, z: victim.z };
+    this.crime = { threat: thief.uid, name: victim.name };
+    this.ctx.events.push({ t: 'toast', text: `Assalto! ${victim.name} está pedindo socorro. Derrube o ladrão de preto.` });
   }
 
   private updateEvent(dt: number) {
@@ -496,5 +574,6 @@ export class Story {
     if (this.mission) this.updateMission(dt);
     this.updateEvent(dt);
     this.updatePolice(dt);
+    this.updateCrime(dt);
   }
 }

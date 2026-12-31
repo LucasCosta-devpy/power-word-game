@@ -1,5 +1,5 @@
 /** Tipos de ameaça (e de alvo de missão), com os atributos usados nos dois lados. */
-export const enum ThreatKind { Piro, Golias, Vendaval, Golem, Serpe, Alien, Ship, Police, Guardian, Fire, Victim, Van, PoliceCar, GangRed, GangBlue, Demolisher, Specter }
+export const enum ThreatKind { Piro, Golias, Vendaval, Golem, Serpe, Alien, Ship, Police, Guardian, Fire, Victim, Van, PoliceCar, GangRed, GangBlue, Demolisher, Specter, Swat, SwatVan, Soldier, ArmyTruck, Tank, Heli, SuperSoldier, Robber }
 export const enum ThreatState { Emerging, Moving, Attacking, Stunned, Dying }
 
 export interface ThreatDef {
@@ -37,9 +37,24 @@ export const THREATS: Record<ThreatKind, ThreatDef> = {
   [ThreatKind.GangBlue]: def('Gangue Azul', 90, 0.6, 1.9, 5.5, 1.7, 2),
   [ThreatKind.Demolisher]: def('Aríete', 1300, 1.4, 4, 10, 2.6, 22, true),
   [ThreatKind.Specter]: def('Espectro', 620, 0.7, 2.2, 6, 2.4, 18, true),
+  [ThreatKind.Swat]: def('Tropa de Choque', 230, 0.55, 2, 5.5, 1.1, -5),
+  [ThreatKind.SwatVan]: def('Blindado', 500, 1.9, 2.4, 17, 0, -4),
+  [ThreatKind.Soldier]: def('Soldado', 170, 0.5, 1.9, 6, 0.7, -4),
+  [ThreatKind.ArmyTruck]: def('Caminhão do Exército', 550, 1.9, 2.8, 15, 0, -5),
+  [ThreatKind.Tank]: def('Tanque', 1400, 3, 3.1, 7, 3, -10, true),
+  [ThreatKind.Heli]: def('Helicóptero', 520, 2.4, 2.6, 22, 0.35, -8),
+  [ThreatKind.SuperSoldier]: def('Supersoldado', 750, 0.8, 2.5, 17, 1.2, -10),
+  [ThreatKind.Robber]: def('Ladrão', 30, 0.5, 1.9, 6.3, 0, 4),
 };
 
 export const isGang = (kind: ThreatKind) => kind === ThreatKind.GangRed || kind === ThreatKind.GangBlue;
 
+/** Viaturas que chegam pelas ruas e desembarcam a tropa. */
+export const isTransport = (kind: ThreatKind) => kind === ThreatKind.PoliceCar || kind === ThreatKind.SwatVan || kind === ThreatKind.ArmyTruck;
+
+/** As forças da lei, do guarda ao supersoldado. */
+export const isLaw = (kind: ThreatKind) => isTransport(kind) || kind === ThreatKind.Police || kind === ThreatKind.Swat || kind === ThreatKind.Soldier
+  || kind === ThreatKind.Tank || kind === ThreatKind.Heli || kind === ThreatKind.SuperSoldier;
+
 /** Ameaças que atacam (as demais são objetivos). */
-export const isHostile = (kind: ThreatKind) => kind !== ThreatKind.Fire && kind !== ThreatKind.Victim && kind !== ThreatKind.Van && kind !== ThreatKind.PoliceCar;
+export const isHostile = (kind: ThreatKind) => kind !== ThreatKind.Fire && kind !== ThreatKind.Victim && kind !== ThreatKind.Van && kind !== ThreatKind.Robber && !isTransport(kind);

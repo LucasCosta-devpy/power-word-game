@@ -252,6 +252,24 @@ export class Pedestrians {
     this.ctx.events.push({ t: 'say', ped: slot, text: line, voice: (this.slots[slot]!.uid * 37) % 100 });
   }
 
+  /** Um passante é assaltado: devolve onde e quem, para o ladrão fugir dali. */
+  mug(player: Vec3, min: number, max: number): { x: number; z: number; name: string } | null {
+    const options = this.slots.flatMap((p, i) => {
+      if (!p || (p.state !== PedState.Walk && p.state !== PedState.Phone)) return [];
+      const d = Math.hypot(p.x - player.x, p.z - player.z);
+      return d > min && d < max ? [i] : [];
+    });
+    if (!options.length) return null;
+    const slot = this.ctx.rng.pick(options);
+    const p = this.slots[slot]!;
+    p.state = PedState.Cower;
+    p.pending = null;
+    p.timer = 6;
+    p.danger = { x: p.x, z: p.z, age: 0 };
+    this.say(slot, this.ctx.rng.pick(['Socorro! Ladrão!', 'Minha bolsa!', 'Pega ladrão!']), true);
+    return { x: p.x, z: p.z, name: findPerson(this.seed, p.person)?.first ?? 'alguém' };
+  }
+
   /** Anuncia um acontecimento; cada pessoa decide como reagir. */
   notify(at: Vec3, radius: number, kind: Danger) {
     const { rng } = this.ctx;

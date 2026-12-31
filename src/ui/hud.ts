@@ -174,7 +174,7 @@ export class Hud {
       }
     }
     const wanted = s[H.wanted]!;
-    $('wanted').textContent = wanted ? `Procurado ${'★'.repeat(wanted)}${'☆'.repeat(3 - wanted)}` : '';
+    $('wanted').textContent = wanted ? `Procurado ${'★'.repeat(wanted)}${'☆'.repeat(5 - wanted)}` : '';
 
     const id = s[H.mission]!;
     const tracker = $('tracker');

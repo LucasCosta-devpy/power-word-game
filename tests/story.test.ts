@@ -149,6 +149,30 @@ describe('ameaças', () => {
     expect(THREATS_AT).toBeLessThan(SNAPSHOT_LENGTH);
   });
 
+  it('a resposta cresce com o estrago até os supersoldados', async () => {
+    const sim = await create();
+    sim.addFame(-90);
+    sim.story.offend(100);
+    expect(sim.story.stars).toBe(5);
+    run(sim, 60 * 40);
+    const kinds = new Set(sim.threats.list.map((t) => t.kind));
+    for (const kind of [ThreatKind.SuperSoldier, ThreatKind.Tank, ThreatKind.Heli]) expect(kinds.has(kind)).toBe(true);
+  }, 120_000);
+
+  it('um assalto acontece perto e derrubar o ladrão devolve a bolsa', async () => {
+    const sim = await create();
+    run(sim, 60 * 36);
+    const thief = sim.threats.list.find((t) => t.kind === ThreatKind.Robber)!;
+    expect(thief).toBeDefined();
+    const from = { x: thief.x, z: thief.z };
+    run(sim, 60 * 3);
+    expect(Math.hypot(thief.x - from.x, thief.z - from.z)).toBeGreaterThan(5);
+    sim.threats.damage(thief, 999);
+    run(sim, 1);
+    expect(sim.fame).toBeGreaterThan(0);
+    expect(events.some((e) => e.t === 'news' && e.text.startsWith('Ladrão contido'))).toBe(true);
+  }, 120_000);
+
   it('pequenos estragos não transformam o herói em vilão', async () => {
     const sim = await create();
     const aim = { aimOrigin: { x: 0, y: 1.5, z: 36 }, aimDir: { x: 0, y: 0, z: -1 } };

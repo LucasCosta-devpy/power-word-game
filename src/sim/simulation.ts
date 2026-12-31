@@ -10,7 +10,7 @@ import {
   PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, SHOTS_AT, SHOT_STRIDE, THREATS_AT, THREAT_STRIDE, emptyInput, type InputState, type SaveData, type SimEvent,
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
-import { THREATS, ThreatKind, ThreatState, isHostile } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isHostile, isLaw } from '../shared/threats';
 import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
@@ -84,7 +84,7 @@ export class Simulation {
       for (const t of this.threats.slots) {
         // Pedra não resolve contra gigantes nem contra a nave; e ninguém ataca a polícia.
         if (!t || !isHostile(t.kind) || t.state === ThreatState.Dying || t.state === ThreatState.Emerging) continue;
-        if (t.kind === ThreatKind.Police || THREATS[t.kind].height > 10 || t.kind === ThreatKind.Ship) continue;
+        if (isLaw(t.kind) || THREATS[t.kind].height > 10 || t.kind === ThreatKind.Ship) continue;
         const d = Math.hypot(t.x - x, t.z - z);
         if (d < closest) { closest = d; best = { x: t.x, y: t.y + THREATS[t.kind].height * 0.6, z: t.z }; }
       }
@@ -146,6 +146,7 @@ export class Simulation {
       fame: () => this.fame,
       addFame: (d) => this.addFame(d),
       remember: (person, text) => this.pedestrians.remember(person, text),
+      mug: (min, max) => this.pedestrians.mug(this.player.pos, min, max),
     });
     this.traffic = {
       playerPos: this.player.pos,
@@ -254,7 +255,7 @@ export class Simulation {
 
   /** Há um combate de verdade por perto? Então o estrago é efeito colateral. */
   private get fighting() {
-    if (this.threats.list.some((t) => isHostile(t.kind) && t.kind !== ThreatKind.Police && distance(t, this.player.pos) < 90)) this.foughtAt = this.stepCount;
+    if (this.threats.list.some((t) => isHostile(t.kind) && !isLaw(t.kind) && distance(t, this.player.pos) < 90)) this.foughtAt = this.stepCount;
     return this.stepCount - this.foughtAt < 600;
   }
 
@@ -303,6 +304,10 @@ export class Simulation {
       this.impact(at, 2.4, 13, dir, false);
     }
     else if (shot.kind === ShotKind.Rock) this.impact(at, 2.6, 18, dir, false);
+    else if (shot.kind === ShotKind.Shell) {
+      this.ctx.events.push({ t: 'fx', kind: 'explosion', x: at.x, y: at.y, z: at.z, s: 3 });
+      this.impact(at, 3, 20, dir, false);
+    }
     if (distance(at, this.player.pos) < shot.radius + 1.4) this.player.hurt(shot.damage);
   }
 
@@ -697,10 +702,11 @@ export class Simulation {
     out[H.mdone] = m?.done ?? 0;
     out[H.mtotal] = m?.total ?? 0;
     out[H.mtime] = m?.time ?? 0;
-    out[H.marker] = m?.marker ? 1 : 0;
-    out[H.mx] = m?.marker?.x ?? 0;
-    out[H.my] = m?.marker?.y ?? 0;
-    out[H.mz] = m?.marker?.z ?? 0;
+    const marker = m ? m.marker : this.story.crimeAt;
+    out[H.marker] = marker ? 1 : 0;
+    out[H.mx] = marker?.x ?? 0;
+    out[H.my] = marker?.y ?? 0;
+    out[H.mz] = marker?.z ?? 0;
     out[H.wanted] = this.story.stars;
     for (let i = 0; i < MAX_THREATS; i++) {
       const t = this.threats.slots[i];

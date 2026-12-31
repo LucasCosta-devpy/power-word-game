@@ -4,7 +4,7 @@
  */
 import { MAX_THREATS, PITCH } from '../shared/constants';
 import { distance, lerpAngle, normalize, sub, type Vec3 } from '../shared/math';
-import { THREATS, ThreatKind, ThreatState, isGang, isHostile } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isGang, isHostile, isLaw, isTransport } from '../shared/threats';
 import { segment } from '../shared/worldgen';
 import { GROUPS, type SimContext } from './context';
 import type { Player } from './player';
@@ -187,7 +187,7 @@ export class Threats {
       const [ix, iz] = [Math.round(t.x / PITCH), Math.round(t.z / PITCH)];
       const player = this.host.player.pos;
       const options = [0, 1, 2, 3].filter((d) => d !== (t.dir + 2) % 4 && segment(ix, iz, d));
-      const chase = t.kind === ThreatKind.PoliceCar;
+      const chase = isLaw(t.kind);
       options.sort((a, b) => {
         const far = (d: number) => Math.hypot(t.x + dirs[d]![0] * PITCH - player.x, t.z + dirs[d]![1] * PITCH - player.z);
         return chase ? far(a) - far(b) : far(b) - far(a);
@@ -200,18 +200,47 @@ export class Threats {
     t.yaw = Math.atan2(dx, dz);
   }
 
-  /** A viatura chega pelas ruas com a sirene, para e os policiais descem. */
+  /** A viatura chega pelas ruas com a sirene, para e a tropa desce. */
   private patrol(t: Threat, dt: number, step: number) {
-    if (t.stage > 0) return;
+    // Depois de desembarcar, fica um tempo e vai embora.
+    if (t.stage > 0) {
+      if ((t.timer += dt) > 25) this.slots[this.slots.indexOf(t)] = null;
+      return;
+    }
     const player = this.host.player.pos;
     if (step % 180 === 0) this.ctx.events.push({ t: 'fx', kind: 'siren', x: t.x, y: 1, z: t.z, s: 1 });
     const flat = Math.hypot(player.x - t.x, player.z - t.z);
     // Se as ruas não levam mais perto, desembarcam onde deu.
     if (flat > 28 && !(t.age > 22 && flat < 80)) return this.drive(t, dt);
     t.stage = 1;
+    t.timer = 0;
     const [rx, rz] = [Math.cos(t.yaw), -Math.sin(t.yaw)];
-    for (const side of [-1, 1]) this.spawn(ThreatKind.Police, t.x + rx * side * 2, 0, t.z + rz * side * 2, t.tag);
-    this.ctx.events.push({ t: 'toast', text: 'Polícia: “Parado! Mãos ao alto!”' });
+    const troop = t.kind === ThreatKind.SwatVan ? ThreatKind.Swat : t.kind === ThreatKind.ArmyTruck ? ThreatKind.Soldier : ThreatKind.Police;
+    const count = troop === ThreatKind.Police ? 2 : 4;
+    for (let k = 0; k < count; k++) {
+      const side = k % 2 ? 1 : -1;
+      const back = Math.floor(k / 2) * 1.6 - 0.8;
+      this.spawn(troop, t.x + rx * side * 2.4 - Math.sin(t.yaw) * back, 0, t.z + rz * side * 2.4 - Math.cos(t.yaw) * back, t.tag);
+    }
+    if (troop === ThreatKind.Police) this.ctx.events.push({ t: 'toast', text: 'Polícia: “Parado! Mãos ao alto!”' });
+  }
+
+  /** O tanque avança pela rua até ter linha de tiro e então bombardeia. */
+  private tank(t: Threat, dt: number, ready: boolean) {
+    const player = this.host.player.pos;
+    const flat = Math.hypot(player.x - t.x, player.z - t.z);
+    if (flat > 34) return this.drive(t, dt);
+    t.yaw = lerpAngle(t.yaw, Math.atan2(player.x - t.x, player.z - t.z), Math.min(1, dt * 2));
+    if (ready && flat > 6) this.shoot(t, ShotKind.Shell, player, 2.3, 55, 20, 0.45, 1.5);
+  }
+
+  /** Foge do herói (ou da vítima) até sumir de vista. */
+  private escape(t: Threat, dt: number, step: number) {
+    const player = this.host.player.pos;
+    const flat = Math.hypot(player.x - t.x, player.z - t.z);
+    const from = flat < 30 ? player : t.goal;
+    this.move(t, { x: t.x * 2 - from.x, y: 0, z: t.z * 2 - from.z }, THREATS[t.kind].speed, dt, step % 6 === 0);
+    if (t.age > 45 || flat > 130) this.slots[this.slots.indexOf(t)] = null;
   }
 
   /** Integrante de gangue: troca tiros com a rival e não poupa quem se mete. */
@@ -293,15 +322,47 @@ export class Threats {
         for (let k = 0; k < 3; k++) this.shoot(t, ShotKind.Dark, near ? player : { x: t.goal.x, y: rng.range(2, 14), z: t.goal.z }, 1.5, 30, 9, 0.55, 3);
         break;
       }
-      case ThreatKind.Police: {
-        // Cada policial cerca por um lado, e não atira em quem está fora de alcance.
+      case ThreatKind.Police:
+      case ThreatKind.Swat:
+      case ThreatKind.Soldier: {
+        // Cada um cerca por um lado, e não atira em quem está fora de alcance.
         const side = t.uid * 2.4 + t.age * 0.12;
-        const post = near ? { x: player.x + Math.sin(side) * 13, y: 0, z: player.z + Math.cos(side) * 13 } : t.goal;
+        const range = t.kind === ThreatKind.Swat ? 10 : t.kind === ThreatKind.Soldier ? 19 : 13;
+        const post = near ? { x: player.x + Math.sin(side) * range, y: 0, z: player.z + Math.cos(side) * range } : t.goal;
         if (Math.hypot(post.x - t.x, post.z - t.z) > 2) this.move(t, post, def.speed, dt, check);
         else t.yaw = lerpAngle(t.yaw, Math.atan2(player.x - t.x, player.z - t.z), Math.min(1, dt * 6));
         t.y = 0;
-        // Voz de prisão antes do primeiro tiro.
-        if (ready && t.age > 3.5 && near && flat < 32 && player.y < 9) this.shoot(t, ShotKind.Bullet, player, 1.3, 70, 4, 0.12, 1.4);
+        // A polícia dá voz de prisão antes do primeiro tiro; as tropas, não.
+        const patience = t.kind === ThreatKind.Police ? 3.5 : 0.8;
+        const [reach, ceiling] = t.kind === ThreatKind.Soldier ? [48, 40] : [32, 9];
+        if (ready && t.age > patience && near && flat < reach && player.y < ceiling) this.shoot(t, ShotKind.Bullet, player, 1.3, 80, t.kind === ThreatKind.Police ? 4 : 5, 0.12, 1.4);
+        break;
+      }
+      case ThreatKind.Tank:
+        this.tank(t, dt, ready);
+        break;
+      case ThreatKind.Heli: {
+        const angle = t.age * 0.35 + t.uid;
+        const want = { x: player.x + Math.sin(angle) * 24, y: 0, z: player.z + Math.cos(angle) * 24 };
+        if (Math.hypot(want.x - t.x, want.z - t.z) > 1.5) this.move(t, want, def.speed, dt, false);
+        t.yaw = lerpAngle(t.yaw, Math.atan2(player.x - t.x, player.z - t.z), Math.min(1, dt * 4));
+        t.y += (Math.max(18, player.y + 7) - t.y) * Math.min(1, dt * 0.8);
+        // Rajadas curtas, com pausa.
+        if (ready && flat < 55 && t.age % 3 < 1.4) this.shoot(t, ShotKind.Bullet, player, 0.4, 90, 3, 0.12, 2);
+        break;
+      }
+      case ThreatKind.SuperSoldier: {
+        // Voa atrás do herói e ataca de perto e de longe.
+        const angle = t.uid * 2.1 + t.age * 0.6;
+        const want = { x: player.x + Math.sin(angle) * 9, y: 0, z: player.z + Math.cos(angle) * 9 };
+        if (Math.hypot(want.x - t.x, want.z - t.z) > 1) this.move(t, want, def.speed, dt, false);
+        t.yaw = Math.atan2(player.x - t.x, player.z - t.z);
+        t.y += (Math.max(0, player.y - 1) - t.y) * Math.min(1, dt * 2);
+        if (!ready) break;
+        if (distance(t, player) < 5) {
+          this.host.shockwave({ x: t.x, y: t.y + 1, z: t.z }, 4.5, 12);
+          this.host.player.hurt(12);
+        } else if (flat < 60) this.shoot(t, ShotKind.Plasma, player, 1.5, 60, 10, 0.35, 0.8);
         break;
       }
       case ThreatKind.Piro:
@@ -394,7 +455,7 @@ export class Threats {
         continue;
       }
       // A polícia não assusta os moradores como um vilão.
-      if (isHostile(t.kind) && t.kind !== ThreatKind.Police && step % 60 === i % 60) {
+      if (isHostile(t.kind) && !isLaw(t.kind) && step % 60 === i % 60) {
         this.host.alarm(t, isGang(t.kind) ? 24 : def.height > 10 || t.kind === ThreatKind.Ship ? 80 : 30, t.kind === ThreatKind.Alien || t.kind === ThreatKind.Ship ? 'alien' : def.height > 10 ? 'monster' : 'villain');
       }
       if (t.kind === ThreatKind.Fire) {
@@ -408,7 +469,8 @@ export class Threats {
         continue;
       }
       if (t.kind === ThreatKind.Van) this.drive(t, dt);
-      else if (t.kind === ThreatKind.PoliceCar) this.patrol(t, dt, step);
+      else if (isTransport(t.kind)) this.patrol(t, dt, step);
+      else if (t.kind === ThreatKind.Robber) this.escape(t, dt, step + i);
       else if (isHostile(t.kind)) {
         t.cooldown -= dt;
         this.act(t, dt, step + i);

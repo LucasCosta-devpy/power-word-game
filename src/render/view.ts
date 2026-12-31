@@ -179,7 +179,7 @@ export class GameView {
   }
 
   private updateShots(s: Float32Array) {
-    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff, 0xfff0a0, 0xa49c90];
+    const colors = [0xff7a1f, 0x8a7660, 0xbfeeff, 0x7dff6a, 0xb46bff, 0xfff0a0, 0xa49c90, 0xffb04a];
     let n = 0;
     for (let i = 0; i < MAX_SHOTS; i++) {
       const at = SHOTS_AT + i * SHOT_STRIDE;
