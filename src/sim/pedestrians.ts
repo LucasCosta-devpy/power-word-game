@@ -402,7 +402,7 @@ export class Pedestrians {
     p.gesture = choice.gesture;
     p.gestureTime = rng.range(2.5, 4.5);
     if (choice.say && rng.chance(0.6)) this.say(slot, choice.say);
-    this.remember(p.person, this.fame() <= -20 ? 'Vi o vilão de perto e tive medo.' : player.y > 7 ? 'Vi você voando.' : 'Encontrei você na rua.');
+    this.remember(p.person, this.fame() <= -45 ? 'Vi o vilão de perto e tive medo.' : player.y > 7 ? 'Vi você voando.' : 'Encontrei você na rua.');
     if (choice.stop && (p.state === PedState.Walk || p.state === PedState.Jog || p.state === PedState.Phone)) {
       p.state = PedState.Watch;
       p.timer = p.gestureTime;

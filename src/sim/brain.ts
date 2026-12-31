@@ -70,7 +70,7 @@ const tree: Node = branch(
   branch(
     'Vê o herói?', (c) => seesHero(c.distance, c.altitude),
     branch(
-      'Ele é conhecido como vilão?', (c) => c.fame <= -20,
+      'Ele é conhecido como vilão?', (c) => c.fame <= -45,
       leaf('Encarar e vaiar', (c) => c.person.bravery > 0.65 && !isChild(c), (c) => ({ gesture: Gesture.Point, stop: true, thought: 'Alguém precisa dizer umas verdades.', say: pick(c, ['Vai embora daqui!', 'Olha o estrago que você fez!', 'A cidade não quer você!']) })),
       leaf('Afastar-se com medo', always, (c) => ({ gesture: Gesture.Fear, stop: true, thought: 'Não quero ser a próxima vítima.', say: pick(c, ['É ele! O vilão!', 'Por favor, não!', 'Não olha nos olhos...']) })),
     ),

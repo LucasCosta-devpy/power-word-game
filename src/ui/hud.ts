@@ -244,10 +244,10 @@ export class Hud {
   updateStatus(hour: number, fame: number) {
     const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}`;
     $('clock').textContent = `${hour >= 6 && hour < 18.5 ? '☀' : '☾'} ${clock}`;
-    const title = fame >= 70 ? 'Lenda' : fame >= 35 ? 'Herói' : fame >= 10 ? 'Justiceiro' : fame > -10 ? 'Desconhecido' : fame > -35 ? 'Encrenqueiro' : fame > -70 ? 'Vilão' : 'Terror mundial';
+    const title = fame >= 70 ? 'Lenda' : fame >= 35 ? 'Herói' : fame >= 10 ? 'Justiceiro' : fame > -20 ? 'Desconhecido' : fame > -45 ? 'Encrenqueiro' : fame > -75 ? 'Vilão' : 'Terror mundial';
     const el = $('fame');
     el.textContent = `${title} (${Math.round(fame)})`;
-    el.className = fame >= 10 ? 'good' : fame <= -10 ? 'bad' : '';
+    el.className = fame >= 10 ? 'good' : fame <= -20 ? 'bad' : '';
   }
 
   /** Nome de quem está na mira. */

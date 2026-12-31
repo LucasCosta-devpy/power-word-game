@@ -167,6 +167,14 @@ export class ThreatViews {
       view.lights = s.lights;
     } else if (kind === ThreatKind.Van) {
       mesh(view.root, carKit(CarType.Van, 0x17181d, true), this.material, 0, 1.1, 0);
+    } else if (kind === ThreatKind.PoliceCar) {
+      mesh(view.root, carKit(CarType.Sedan, 0x1b2f5e, true), this.material, 0, 0.74, 0);
+      mesh(view.root, new Kit().box(0, 0, 0, 1.3, 0.08, 0.34, 0xf2f3f5, K.plain + F), this.material, 0, 1.5, -0.1);
+      // Giroflex: vermelho e azul piscam alternados.
+      view.lights = new THREE.Group();
+      view.root.add(view.lights);
+      mesh(view.lights, new Kit().box(0, 0, 0, 0.5, 0.2, 0.3, 0xff2a2a, K.glow + F), this.material, -0.36, 1.62, -0.1);
+      mesh(view.lights, new Kit().box(0, 0, 0, 0.5, 0.2, 0.3, 0x2a6bff, K.glow + F), this.material, 0.36, 1.62, -0.1);
     } else if (kind === ThreatKind.Fire) {
       const flames = new Kit();
       for (const [x, z, r, h, c] of [[0, 0, 0.8, 2.4, 0xff5a14], [0.6, 0.3, 0.5, 1.5, 0xff8a1f], [-0.55, -0.2, 0.55, 1.8, 0xff7a1a], [0.1, -0.5, 0.45, 1.3, 0xffc23c]] as const) flames.add(new THREE.ConeGeometry(r, h, 7).translate(x, h / 2, z), c, K.glow + F);
@@ -215,6 +223,9 @@ export class ThreatViews {
     } else if (v.kind === ThreatKind.Ship) {
       v.lights!.rotation.y = time * 1.4;
       v.root.rotation.set(dying ? time % 6 : Math.sin(time) * 0.04, time * 0.15, Math.cos(time * 0.8) * 0.04);
+    } else if (v.kind === ThreatKind.PoliceCar) {
+      const on = Math.floor(time * 6) % 2;
+      v.lights!.children.forEach((c, i) => (c.visible = i === on));
     } else if (v.kind === ThreatKind.Fire) {
       v.root.scale.set(1 + Math.sin(time * 9 + v.uid) * 0.12, (dying ? 0.3 : 1) + Math.sin(time * 13 + v.uid) * 0.2, 1 + Math.cos(time * 8) * 0.12);
     } else if (dying) v.root.rotation.z = 0.5;

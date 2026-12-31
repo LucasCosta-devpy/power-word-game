@@ -10,7 +10,7 @@ import {
   PEDS_AT, PED_STRIDE, PedState, PlayerMode, SAVE_VERSION, SHOTS_AT, SHOT_STRIDE, THREATS_AT, THREAT_STRIDE, emptyInput, type InputState, type SaveData, type SimEvent,
 } from '../shared/protocol';
 import { createRng } from '../shared/rng';
-import { THREATS, ThreatState, isHostile } from '../shared/threats';
+import { THREATS, ThreatKind, ThreatState, isHostile } from '../shared/threats';
 import { ChunkKind, SPAWN, generateBlock, type BlockDef } from '../shared/worldgen';
 import { Animals } from './animals';
 import { GROUPS, queryBall, type Rapier, type SimContext } from './context';
@@ -59,6 +59,7 @@ export class Simulation {
   /** Hora do dia no jogo: um segundo real é um minuto. */
   hour = 9;
   fame = 0;
+  private foughtAt = -10_000;
 
   private constructor(R: Rapier, world: RAPIER.World, readonly seed: number) {
     this.ctx = { R, world, rng: createRng(seed ^ 0x9e3779b9), registry: new Map(), events: [] };
@@ -70,8 +71,10 @@ export class Simulation {
     this.vehicles = new Vehicles(this.ctx);
     this.pedestrians = new Pedestrians(this.ctx, seed, () => this.hour, () => this.fame);
     this.pedestrians.onHurtByPlayer = () => {
-      this.addFame(-2);
-      this.story.offend(3);
+      // Num combate, um esbarrão conta pouco.
+      if (this.fighting) return this.addFame(-0.2);
+      this.addFame(-1.5);
+      this.story.offend(2.5);
     };
     this.animals = new Animals(this.ctx, this.pedestrians);
     this.pedestrians.onDogWalker = (origin, owner, x, z) => this.animals.add(origin, 0, x, z, owner);
@@ -132,7 +135,7 @@ export class Simulation {
       this.ctx.events.push({ t: 'fx', kind: 'collapse', x: at.x, y: at.y, z: at.z, s: Math.min(3, size / 30) });
       this.pedestrians.notify(at, 55, 'destruction');
       // Prédio derrubado logo depois de um golpe do herói: a cidade cobra.
-      if (this.stepCount - this.attackedAt < 240) this.blame(6);
+      if (this.stepCount - this.attackedAt < 240) this.blame(1.5);
       this.animals.scare(at, 45);
     };
   }
@@ -227,12 +230,20 @@ export class Simulation {
     }
   }
 
-  /** Estrago causado pelo herói: pesa menos se ele estiver lutando contra alguém. */
+  /** Há um combate de verdade por perto? Então o estrago é efeito colateral. */
+  private get fighting() {
+    if (this.threats.list.some((t) => isHostile(t.kind) && t.kind !== ThreatKind.Police && distance(t, this.player.pos) < 90)) this.foughtAt = this.stepCount;
+    return this.stepCount - this.foughtAt < 600;
+  }
+
+  /**
+   * Estrago causado pelo herói. Derrubar uma cidade lutando contra um vilão não
+   * conta; virar vilão exige destruir muito por conta própria.
+   */
   private blame(amount: number) {
-    const fighting = this.threats.list.some((t) => isHostile(t.kind) && distance(t, this.player.pos) < 60);
-    const weight = fighting ? 0.2 : 1;
-    this.addFame(-amount * weight);
-    this.story.offend(amount * weight * 1.5);
+    if (this.fighting) return;
+    this.addFame(-amount);
+    this.story.offend(amount * 1.6);
   }
 
   addFame(delta: number) {
@@ -433,7 +444,7 @@ export class Simulation {
     this.animals.scare(center, radius + 4);
     this.ctx.events.push({ t: 'fx', kind: 'punch', x: center.x, y: center.y, z: center.z, s: hits ? radius : radius * 0.4 });
     if (hits) this.pedestrians.notify(center, 24 + radius * 4, 'destruction');
-    if (byPlayer && walls) this.blame(walls * 0.15);
+    if (byPlayer && walls) this.blame(walls * 0.06);
   }
 
   /** Onda radial: empurra, derruba e quebra o que estiver por perto. */
@@ -485,7 +496,7 @@ export class Simulation {
       }
     });
     this.pedestrians.notify(center, radius * 4 + 10, 'destruction');
-    if (byPlayer && walls) this.blame(walls * 0.1);
+    if (byPlayer && walls) this.blame(walls * 0.035);
     this.animals.scare(center, radius * 3 + 8);
     this.ctx.events.push({ t: 'fx', kind: 'shockwave', x: center.x, y: center.y, z: center.z, s: radius });
     // Só marca o chão quando a onda nasce junto dele.

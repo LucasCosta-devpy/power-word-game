@@ -8,7 +8,7 @@ import { MissionId, MISSIONS } from '../shared/missions';
 import { cityPopulation, fullName, type Person } from '../shared/society';
 import { THEMES } from '../shared/themes';
 import { THREATS, ThreatKind, ThreatState } from '../shared/threats';
-import { ChunkKind, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
+import { ChunkKind, segment, themeAt, type BlockDef, type BuildingDef } from '../shared/worldgen';
 import type { SimContext } from './context';
 import type { Destruction } from './destruction';
 import { chunkId } from './destruction';
@@ -46,6 +46,8 @@ export interface MissionState {
 }
 
 const FIRST_EVENT = 150;
+/** Fama a partir da qual a polícia é chamada. */
+const WANTED_FAME = -30;
 const VILLAIN_KINDS = [ThreatKind.Piro, ThreatKind.Golias, ThreatKind.Vendaval];
 const ORIGINS = [
   'sobreviveu a uma explosão no laboratório e nunca mais foi a mesma pessoa',
@@ -60,7 +62,9 @@ export class Story {
   heat = 0;
   private nextEvent = FIRST_EVENT;
   private nextTag = 10;
-  private policeWait = 0;
+  private dispatch = 0;
+  private called = false;
+  private outOfSight = 0;
 
   constructor(private ctx: SimContext, private host: StoryHost) {}
 
@@ -348,22 +352,55 @@ export class Story {
 
   private loot: Vec3 = { x: 0, y: 1, z: 0 };
 
-  /** Polícia atrás do herói quando ele passa dos limites. */
+  /** Um cruzamento com rua, longe o bastante para a viatura vir de fora. */
+  private roadFar(): { x: number; z: number; dir: number } | null {
+    for (let tries = 0; tries < 16; tries++) {
+      const at = this.away(75, 120);
+      const [ix, iz] = [Math.round(at.x / PITCH), Math.round(at.z / PITCH)];
+      const dirs = [0, 1, 2, 3].filter((d) => segment(ix, iz, d));
+      if (dirs.length) return { x: ix * PITCH, z: iz * PITCH, dir: this.ctx.rng.pick(dirs) };
+    }
+    return null;
+  }
+
+  private dismiss(text: string) {
+    const threats = this.host.threats;
+    for (const t of threats.list) {
+      if (t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar) threats.slots[threats.slots.indexOf(t)] = null;
+    }
+    this.heat = Math.min(this.heat, 6);
+    this.called = false;
+    this.ctx.events.push({ t: 'toast', text });
+  }
+
+  /**
+   * A polícia só vem atrás de um vilão: alguém chama, a viatura leva um tempo
+   * para chegar pelas ruas e desiste quando perde o herói de vista.
+   */
   private updatePolice(dt: number) {
     this.heat = Math.max(0, this.heat - dt * 0.35);
-    this.policeWait -= dt;
     const threats = this.host.threats;
-    const police = threats.list.filter((t) => t.kind === ThreatKind.Police);
+    const police = threats.list.filter((t) => t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar);
     const player = this.host.player.pos;
-    for (const t of police) {
-      if (this.wanted === 0 || distance(t, player) > 180) threats.slots[threats.slots.indexOf(t)] = null;
-      else t.goal = { x: player.x, y: 0, z: player.z };
+    const wanted = this.host.fame() <= WANTED_FAME ? this.wanted : 0;
+    const lost = police.length > 0 && police.every((t) => Math.hypot(t.x - player.x, t.z - player.z) > 110);
+    this.outOfSight = lost ? this.outOfSight + dt : 0;
+    if (police.length && (wanted === 0 || this.outOfSight > 8)) return this.dismiss(wanted ? 'A polícia perdeu você de vista.' : 'A polícia encerrou a perseguição.');
+    for (const t of police) t.goal = { x: player.x, y: 0, z: player.z };
+    if (!wanted) { this.called = false; return; }
+    if (!this.called) {
+      this.called = true;
+      this.dispatch = 12;
+      this.ctx.events.push({ t: 'toast', text: 'Alguém chamou a polícia. As viaturas estão a caminho.' });
+      return;
     }
-    if (this.host.fame() > -10 || this.wanted === 0 || this.policeWait > 0 || police.length >= this.wanted * 3) return;
-    this.policeWait = 4;
-    const at = this.away(30, 50);
-    threats.spawn(ThreatKind.Police, at.x, 0, at.z, 1);
-    this.sound('siren', at);
+    if ((this.dispatch -= dt) > 0 || police.filter((t) => t.kind === ThreatKind.PoliceCar).length >= wanted) return;
+    this.dispatch = 22;
+    const at = this.roadFar();
+    if (!at) return;
+    const car = threats.spawn(ThreatKind.PoliceCar, at.x, 0, at.z, 1);
+    if (car) car.dir = at.dir;
+    this.sound('siren', { x: at.x, y: 1, z: at.z });
   }
 
   private updateEvent(dt: number) {

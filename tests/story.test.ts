@@ -42,7 +42,7 @@ describe('missões', () => {
       expect(out.every((v) => Number.isFinite(v))).toBe(true);
     }
     sim.story.abandon();
-    expect(sim.threats.list.filter((t) => t.kind !== ThreatKind.Police)).toHaveLength(0);
+    expect(sim.threats.list.filter((t) => t.kind !== ThreatKind.Police && t.kind !== ThreatKind.PoliceCar)).toHaveLength(0);
   }, 60_000);
 
   it('resgatar as três pessoas dá fama de herói', async () => {
@@ -130,14 +130,29 @@ describe('ameaças', () => {
     expect(sim.threats.list.length).toBeGreaterThan(0);
   }, 120_000);
 
-  it('só o vilão é perseguido pela polícia', async () => {
+  it('só o vilão é perseguido pela polícia, que chega de viatura', async () => {
     const sim = await create();
-    sim.story.offend(30);
-    run(sim, 30);
-    expect(sim.threats.list.some((t) => t.kind === ThreatKind.Police)).toBe(false);
-    sim.addFame(-50);
-    run(sim, 300);
+    const police = () => sim.threats.list.filter((t) => t.kind === ThreatKind.Police || t.kind === ThreatKind.PoliceCar);
+    sim.story.offend(40);
+    run(sim, 60);
+    expect(police()).toHaveLength(0);
+    sim.addFame(-60);
+    run(sim, 60);
+    // Chamar e chegar leva um tempo: ninguém brota do nada.
+    expect(police()).toHaveLength(0);
+    run(sim, 60 * 13);
+    const car = sim.threats.list.find((t) => t.kind === ThreatKind.PoliceCar)!;
+    expect(Math.hypot(car.x - sim.player.pos.x, car.z - sim.player.pos.z)).toBeGreaterThan(40);
+    run(sim, 60 * 24);
     expect(sim.threats.list.some((t) => t.kind === ThreatKind.Police)).toBe(true);
     expect(THREATS_AT).toBeLessThan(SNAPSHOT_LENGTH);
+  });
+
+  it('pequenos estragos não transformam o herói em vilão', async () => {
+    const sim = await create();
+    const aim = { aimOrigin: { x: 0, y: 1.5, z: 36 }, aimDir: { x: 0, y: 0, z: -1 } };
+    for (let n = 0; n < 6; n++) { run(sim, 1, { attackPressed: true, ...aim }); run(sim, 40, aim); }
+    expect(sim.fame).toBeGreaterThan(-20);
+    expect(sim.story.wanted).toBe(0);
   });
 });
