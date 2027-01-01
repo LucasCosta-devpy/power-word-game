@@ -2,6 +2,17 @@
   "name": "superpower-open-world",
   "private": true,
   "version": "0.1.0",
+  "description": "Sandbox 3D de superpoderes em mundo aberto, direto no navegador.",
+  "license": "MIT",
+  "author": "Lucas Costa (LucasCosta-dev)",
+  "homepage": "https://lucascosta-devpy.github.io/power-word-game/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LucasCosta-devpy/power-word-game.git"
+  },
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
