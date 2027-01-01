@@ -2,6 +2,10 @@
 
 Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre países, suba até o espaço, veja a Terra e mergulhe de volta em outro continente.
 
+## ▶ [Jogar no navegador](https://lucascosta-devpy.github.io/power-word-game/)
+
+Não precisa instalar nada. Use um computador com teclado e mouse (não há controle por toque); o jogo é testado no Google Chrome.
+
 ![A Terra vista do espaço](docs/screenshots/25-sobre-a-europa.jpg)
 ![Base na Lua](docs/screenshots/46-base-lunar.jpg)
 ![Rio e ponte](docs/screenshots/43-rio-e-ponte.jpg)
@@ -16,9 +20,13 @@ Sandbox 3D de superpoderes em mundo aberto, direto no navegador. Voe entre país
 ![Golem avançando pela cidade](docs/screenshots/33-golem.jpg)
 ![Quadro de missões](docs/screenshots/32-quadro-de-missoes.jpg)
 
-## Rodar
+## Rodar no seu computador
+
+Precisa do [Node.js](https://nodejs.org/) 22.12 ou mais novo. Baixe com `git` ou pelo botão **Code → Download ZIP** desta página.
 
 ```bash
+git clone https://github.com/LucasCosta-devpy/power-word-game.git
+cd power-word-game
 npm install
 npm run dev        # abre em http://localhost:5173
 ```
@@ -134,7 +142,7 @@ src/ui, input, audio, save
 
 Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervoo, supervelocidade, dez avatares, rios, mar, serra, lavouras, obras, ônibus, resgates, ocorrências no mapa, base na Lua, destruição estrutural, trânsito com oito tipos de veículo, moradores com família e rotina, animais, dia e noite, vilões, gangues, monstros, invasão, polícia de viatura, onze missões, sons opcionais, salvamento e três níveis gráficos.
 
-**Ainda não feito:** occlusion culling; clima; semáforos; ambulância e bombeiros; árvore de habilidades; música; publicação na web.
+**Ainda não feito:** occlusion culling; clima; semáforos; ambulância e bombeiros; árvore de habilidades; música.
 
 **Limitações conhecidas:**
 
@@ -154,3 +162,17 @@ Jogável: mundo contínuo com cinco países, vista orbital, superforça, supervo
 - Interiores são só o vão da porta e os andares, sem mobília nem escadas.
 - As falas em voz alta dependem de uma voz em português instalada no computador.
 - O desempenho foi medido em uma única máquina (GPU AMD integrada): 60 FPS nas três qualidades no teste automático, com quedas para perto de 50 em algumas vistas do centro.
+
+## Publicação
+
+Cada push na `main` publica o jogo no GitHub Pages pelo workflow [pages.yml](.github/workflows/pages.yml). Em uma cópia (fork), ative antes em **Settings → Pages → Source: GitHub Actions**.
+
+## Contribuir
+
+Ideias, problemas e melhorias são bem-vindos: abra uma [issue](https://github.com/LucasCosta-devpy/power-word-game/issues) ou mande um pull request. Antes de enviar, rode `npm test` e `npm run build`.
+
+## Licença
+
+[MIT](LICENSE) — Copyright (c) 2026 Lucas Costa (LucasCosta-dev). Use, copie, modifique e se divirta. Só mantenha o aviso de copyright e o texto da licença nas cópias.
+
+As bibliotecas usadas no jogo mantêm as licenças delas: [licencas-de-terceiros.txt](public/licencas-de-terceiros.txt).
