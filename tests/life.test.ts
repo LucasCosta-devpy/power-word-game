@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PLAYER_FEET, blockCenter } from '../src/shared/constants';
 import { PedState, type SimEvent } from '../src/shared/protocol';
-import { findPerson } from '../src/shared/society';
+import { cityPopulation, familyOf, findPerson } from '../src/shared/society';
 import { PropType, doorOf, generateBlock, hasStop } from '../src/shared/worldgen';
 import { Simulation } from '../src/sim/simulation';
 import type { Ped } from '../src/sim/pedestrians';
@@ -146,4 +146,41 @@ describe('avatares novos', () => {
     sim.player.transform(11);
     expect(sim.player.form.flies).toBe(true);
   }, 60_000);
+});
+
+describe('raio laser', () => {
+  it('corta a cabeça ou o braço de um adulto; protegidos saem inteiros', async () => {
+    const sim = await create();
+    const from = { x: 0, y: 2, z: 0 };
+    const a = person(sim, false);
+    sim.pedestrians.slice(a.slot, 1.7, from, true);
+    expect(a.p.state).toBe(PedState.Dead);
+    expect(a.p.lost).toBe(16);
+    sim.pedestrians.slice(a.slot, 1, from, true);
+    expect(a.p.lost & 3).toBeGreaterThan(0);
+    const child = person(sim, true);
+    sim.pedestrians.slice(child.slot, 1.7, from, true);
+    expect(child.p.state).not.toBe(PedState.Dead);
+    expect(child.p.lost).toBe(0);
+  }, 60_000);
+});
+
+describe('gravidez e bebês', () => {
+  it('acontecem só com adultas e mudam com os dias', () => {
+    const city = cityPopulation(SEED, 0, 0);
+    const seen = new Set<number>();
+    let changed = 0;
+    for (const p of city.people) {
+      const now = familyOf(city, p, 0).stage;
+      for (let day = 0; day < 15; day++) {
+        const { stage } = familyOf(city, p, day);
+        if (!stage) continue;
+        expect(p.age).toBeGreaterThanOrEqual(20);
+        seen.add(stage);
+        if (stage !== now) changed++;
+      }
+    }
+    expect([...seen].sort()).toEqual([1, 2]);
+    expect(changed).toBeGreaterThan(0);
+  });
 });
