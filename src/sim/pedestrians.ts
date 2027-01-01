@@ -6,7 +6,7 @@ import { MACRO, MAX_PEDS, PITCH, blockKey } from '../shared/constants';
 import { clamp, lerpAngle, type Vec3 } from '../shared/math';
 import { Gesture, PedState, Role, type Card } from '../shared/protocol';
 import {
-  ageGroup, biography, cityPopulation, findPerson, fullName, presentAt, relatives, routine, cityOfPerson, type Person,
+  ageGroup, biography, cityPopulation, familyOf, type FamilyStage, findPerson, fullName, presentAt, relatives, routine, cityOfPerson, type Person,
 } from '../shared/society';
 import { decide, seesHero, type Percept } from './brain';
 import { PropType, cropStage, isCity, isWater, localOf, sidewalkCorner, type BlockDef } from '../shared/worldgen';
@@ -61,11 +61,12 @@ export interface Ped {
   /** Onde trabalha e para onde vai agora. */
   site: { x: number; z: number; w: number; d: number } | null;
   task: { x: number; z: number; wait: number; carrying: boolean; vanish: boolean; stop: number };
-  /** Menor de idade: nunca é agarrado nem ferido. */
+  /** Protegido (menor, grávida ou com bebê): nunca é agarrado nem ferido. */
   minor: boolean;
+  family: FamilyStage;
   /** Velocidade vertical, quando cai. */
   vy: number;
-  /** Membros perdidos: braços (1, 2) e pernas (4, 8). */
+  /** Partes perdidas: braços (1, 2), pernas (4, 8) e cabeça (16). */
   lost: number;
 }
 
@@ -118,7 +119,7 @@ export class Pedestrians {
   private aloft = false;
   private arrivalWait = 8;
 
-  constructor(private ctx: SimContext, private seed: number, private hour: () => number, private fame: () => number) {}
+  constructor(private ctx: SimContext, private seed: number, private hour: () => number, private fame: () => number, private day: () => number = () => 0) {}
 
   remember(person: number, text: string) {
     const h = this.hour();
@@ -167,11 +168,13 @@ export class Pedestrians {
       partner: 0, talk: rng.range(0, 4), line: 0, topic: 0,
       person: 0, gesture: Gesture.None, gestureTime: 0, noticed: rng.range(0, 3), follow: 0, action: '', thought: '', path: [],
       y: 0, role: Role.Civil, site: null, task: { x, z, wait: 0, carrying: false, vanish: false, stop: 0 },
-      minor: false, vy: 0, lost: 0,
+      minor: false, family: 0, vy: 0, lost: 0,
     };
     const who = person ?? this.stranger(x, z);
     ped.person = who.id;
-    ped.minor = who.age < 18;
+    const { mx, mz } = cityOfPerson(who.id);
+    ped.family = familyOf(cityPopulation(this.seed, mx, mz), who, this.day()).stage;
+    ped.minor = who.age < 18 || ped.family > 0;
     ped.bravery = who.bravery;
     ped.curiosity = who.curiosity;
     this.slots[slot] = ped;
@@ -202,6 +205,7 @@ export class Pedestrians {
       if (!ped) return;
       ped.role = Role.Astronaut;
       ped.minor = false;
+      ped.family = 0;
       ped.site = { x: cx, z: cz, w: 30, d: 30 };
     }
   }
@@ -398,7 +402,7 @@ export class Pedestrians {
   private wouldFight(p: Ped) {
     if (p.bravery < 0.72) return false;
     const who = findPerson(this.seed, p.person);
-    return !!who && who.age >= 18 && who.age < 62;
+    return !p.family && !!who && who.age >= 18 && who.age < 62;
   }
 
   /** O herói acabou de pousar (ou frear) no meio das pessoas. */
@@ -464,14 +468,37 @@ export class Pedestrians {
     } else this.knock(slot, vx, vz, byPlayer);
   }
 
-  private kill(p: Ped, sever: boolean, byPlayer: boolean) {
+  /**
+   * Raio laser: corta o que estiver na altura atingida (cabeça, braço ou
+   * perna). Passar o raio de novo num corpo corta mais. Protegidos só fogem.
+   */
+  slice(slot: number, height: number, from: Vec3, byPlayer: boolean, lethal = true) {
+    const p = this.slots[slot];
+    if (!p || p.state === PedState.Held || p.state === PedState.Falling) return;
+    const dead = p.state === PedState.Dead;
+    if (!this.violence || p.minor || (!lethal && !dead)) {
+      if (!dead) this.knock(slot, p.x - from.x > 0 ? 2 : -2, p.z - from.z > 0 ? 2 : -2, byPlayer);
+      return;
+    }
+    const side = this.ctx.rng.int(0, 1);
+    const cut = height > 1.4 ? 16 : height > 0.85 ? 1 << side : 4 << side;
+    if (dead) {
+      if (p.lost & cut) return;
+      p.lost |= cut;
+      this.ctx.events.push({ t: 'fx', kind: 'blood', x: p.x, y: p.y + 0.4, z: p.z, s: 2 });
+      return;
+    }
+    this.kill(p, true, byPlayer, cut);
+  }
+
+  private kill(p: Ped, sever: boolean, byPlayer: boolean, cut = 0) {
     const { rng } = this.ctx;
     p.state = PedState.Dead;
     p.timer = 30;
     p.pending = null;
     p.gesture = Gesture.None;
     p.follow = 0;
-    if (sever) p.lost = (1 << rng.int(0, 3)) | (rng.chance(0.6) ? 1 << rng.int(0, 3) : 0);
+    if (sever) p.lost = cut || (1 << rng.int(0, 3)) | (rng.chance(0.6) ? 1 << rng.int(0, 3) : 0);
     this.ctx.events.push({ t: 'fx', kind: 'blood', x: p.x, y: p.y + 0.6, z: p.z, s: sever ? 3 : 1.5 });
     if (byPlayer) this.onKilled(p, sever);
   }
@@ -568,7 +595,7 @@ export class Pedestrians {
     const p = this.slots[slot];
     if (!p || p.state === PedState.Down || helpless(p.state)) return;
     if (p.minor) {
-      // Crianças não se machucam: só correm.
+      // Crianças, grávidas e quem leva um bebê não se machucam: só correm.
       if (p.state !== PedState.Flee) this.panic(p, p.x - vx, p.z - vz, null);
       return;
     }
@@ -727,6 +754,12 @@ export class Pedestrians {
     return who ? fullName(who) : '';
   }
 
+  private familyStory(city: ReturnType<typeof cityPopulation>, who: Person): string[] {
+    const f = familyOf(city, who, this.day());
+    if (f.stage === 1) return [`Está grávida, no ${f.month}º mês.`];
+    return f.stage === 2 ? [`Teve um bebê há pouco: ${f.baby}.`] : [];
+  }
+
   describe(slot: number): Card | null {
     const p = this.slots[slot];
     const who = p && findPerson(this.seed, p.person);
@@ -755,7 +788,7 @@ export class Pedestrians {
       thought: p.thought || now.text,
       path: p.path,
       family: relatives(city, who).slice(0, 10).map(({ relation, name, age }) => ({ relation, name, age })),
-      story: [`Mora ${where(who.home)}, passa o dia ${where(who.work)}.`, ...(who.pet ? [`Tem um bicho de estimação: ${who.pet}.`] : []), ...biography(city, who)],
+      story: [...this.familyStory(city, who), `Mora ${where(who.home)}, passa o dia ${where(who.work)}.`, ...(who.pet ? [`Tem um bicho de estimação: ${who.pet}.`] : []), ...biography(city, who)],
       memory: this.memories.get(who.id) ?? [],
     };
   }

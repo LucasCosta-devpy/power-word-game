@@ -262,6 +262,31 @@ export function presentAt(city: City, seed: number, hour: number): Map<number, n
   return map;
 }
 
+/** 0 = nada, 1 = grávida, 2 = com um bebê de colo. */
+export type FamilyStage = 0 | 1 | 2;
+export interface Family { stage: FamilyStage; month: number; baby: string }
+
+/** Dias de um ciclo: gravidez, depois bebê de colo, depois vida normal. */
+const CYCLE = 15;
+const PREGNANCY = 5;
+const BABY = 5;
+
+/**
+ * Gravidez e nascimento em função do dia do jogo. Como a rotina, sai da
+ * identidade da pessoa: nada precisa ser salvo além do dia.
+ */
+export function familyOf(city: City, p: Person, day: number): Family {
+  const none: Family = { stage: 0, month: 0, baby: '' };
+  if (p.gender !== 0 || p.age < 20 || p.age > 42 || p.partner === null || city.people[p.partner]!.gender !== 1) return none;
+  const rng = createRng(p.id * 22695477 + 11);
+  if (!rng.chance(0.5)) return none;
+  const phase = (day + rng.int(0, CYCLE - 1)) % CYCLE;
+  if (phase >= PREGNANCY + BABY) return none;
+  const names = NAMES[city.theme]!;
+  const baby = rng.pick(rng.chance(0.5) ? names.f : names.m);
+  return phase < PREGNANCY ? { stage: 1, month: 1 + Math.floor((phase * 9) / PREGNANCY), baby } : { stage: 2, month: 0, baby };
+}
+
 export const fullName = (p: Person) => `${p.first} ${p.last}`;
 
 export interface Relative { relation: string; name: string; age: number; index: number }

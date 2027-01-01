@@ -96,8 +96,8 @@ export const H = {
 
 /** [uid (0 = vazio), tipo, cor, x y z, qx qy qz qw, vida, explodido, velocidade, piloto] */
 export const CAR_STRIDE = 14;
-/** [uid, x y z, rumo, estado, pessoa, gesto, ofício, membros perdidos] */
-export const PED_STRIDE = 10;
+/** [uid, x y z, rumo, estado, pessoa, gesto, ofício, partes perdidas, família (ver FamilyStage)] */
+export const PED_STRIDE = 11;
 /** [uid, espécie, x y z, rumo, estado] */
 export const ANIMAL_STRIDE = 7;
 /** [tipo (-1 = vazio), x y z, qx qy qz qw] */
@@ -139,6 +139,8 @@ export interface SaveData {
   /** [cor, posição (3), rotação (4), meias-medidas (3)] */
   rubble: number[][];
   hour: number;
+  /** Dias de jogo; salvamentos antigos não têm. */
+  day?: number;
   fame: number;
   /** [pessoa, lembranças sobre o herói] */
   memories: [number, string[]][];

@@ -85,6 +85,7 @@ Durante o jogo o mouse fica preso à janela. **Esc** ou Alt+Tab o liberam.
 
 ## Moradores
 
+- Os dias passam: há mulheres grávidas e mães com bebê de colo, num ciclo de 15 dias de jogo. O bebê ainda não cresce até virar uma criança na rua.
 - Cada cidade tem mais de mil moradores fixos, gerados pela seed: famílias, casais, crianças, adolescentes, idosos, casa, trabalho ou escola, rotina e biografia. Quem aparece na rua já "estava vivendo" aquele horário.
 - O relógio do jogo anda 1 minuto por segundo real, com dia e noite.
 - Quem está por perto reage ao herói conforme a fama: encara, acena, fotografa, aplaude, grita ou foge. Os mais corajosos atiram pedras em vilões e gangues. A tecla I mostra nome, idade, família, o que a pessoa está fazendo, o que lembra do herói e o caminho percorrido na árvore de decisão.
@@ -110,7 +111,7 @@ Dez formas originais, liberadas desde o começo pelo Núcleo Prisma: Aurora, Bra
 
 ## Violência
 
-Quem joga como vilão pode ferir, matar, sequestrar e soltar do alto **apenas adultos**, com sangue e desmembramento. **Crianças e adolescentes não podem ser agarrados nem feridos**: eles só fogem. A chave **Violência e sangue**, no menu de pausa, desliga tudo isso.
+Quem joga como vilão pode ferir, matar, sequestrar e soltar do alto **apenas adultos**, com sangue e desmembramento. A visão de calor do Aurora corta cabeça, braços ou pernas conforme a altura atingida. **Crianças, adolescentes, grávidas e quem leva um bebê não podem ser agarrados nem feridos**: eles só fogem. A chave **Violência e sangue**, no menu de pausa, desliga tudo isso.
 
 ## Som
 
