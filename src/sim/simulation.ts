@@ -65,6 +65,8 @@ export class Simulation {
   stepMs = 0;
   /** Hora do dia no jogo: um segundo real é um minuto. */
   hour = 9;
+  /** Quantos dias de jogo já passaram. */
+  day = 0;
   fame = 0;
   private foughtAt = -10_000;
   /** Onda do poder supremo, que se abre aos poucos. */
@@ -78,7 +80,7 @@ export class Simulation {
     this.destruction = new Destruction(this.ctx, this.debris);
     this.props = new Props(this.ctx);
     this.vehicles = new Vehicles(this.ctx);
-    this.pedestrians = new Pedestrians(this.ctx, seed, () => this.hour, () => this.fame);
+    this.pedestrians = new Pedestrians(this.ctx, seed, () => this.hour, () => this.fame, () => this.day);
     this.pedestrians.onHurtByPlayer = () => {
       // Num combate, um esbarrão conta pouco.
       if (this.fighting) return this.addFame(-0.2);
@@ -414,13 +416,14 @@ export class Simulation {
     return broken;
   }
 
-  /** Visão de calor: fere objetos e construções, nunca pessoas. */
+  /** Visão de calor: corta adultos e fere objetos e construções. */
   private beam(from: Vec3, dir: Vec3): Vec3 {
     const { R, world, registry } = this.ctx;
     const hit = world.castRay(new R.Ray(from, dir), 150, true, undefined, undefined, this.player.collider);
     const world_ = hit ? hit.timeOfImpact : 150;
     const foe = this.threats.raycast(from, dir, world_);
     const end = add(from, scale(dir, foe));
+    if (this.stepCount % 5 === 0) this.cut(from, dir, Math.min(foe, world_));
     if (foe < world_) return end;
     const e = hit && registry.get(hit.collider.handle);
     if (!e || this.stepCount % 5 !== 0) return end;
@@ -441,6 +444,22 @@ export class Simulation {
     this.animals.scare(end, 8);
     if (this.stepCount % 30 === 0) this.pedestrians.notify(end, 18, 'destruction');
     return end;
+  }
+
+  /** Quem está no caminho do raio, até onde ele chega. */
+  private cut(from: Vec3, dir: Vec3, reach: number) {
+    const flat = dir.x * dir.x + dir.z * dir.z;
+    this.pedestrians.slots.forEach((p, i) => {
+      if (!p) return;
+      // Ponto do raio mais perto do eixo do corpo.
+      const along = flat > 1e-6 ? ((p.x - from.x) * dir.x + (p.z - from.z) * dir.z) / flat : (p.y + 1 - from.y) / dir.y;
+      const t = Math.max(0, Math.min(reach, along));
+      const height = from.y + dir.y * t - p.y;
+      // Corpo caído fica rente ao chão.
+      const lying = p.state === PedState.Dead || p.state === PedState.Down;
+      if (Math.hypot(from.x + dir.x * t - p.x, from.z + dir.z * t - p.z) > (lying ? 1 : 0.5) || height < -0.2 || height > (lying ? 0.8 : 2.1)) return;
+      this.pedestrians.slice(i, lying ? 1 : height, from, true, !this.fighting);
+    });
   }
 
   /** Super sopro: um cone de vento que arrasta o que encontra e estilhaça vidros. */
@@ -693,7 +712,11 @@ export class Simulation {
   step() {
     const start = performance.now();
     this.stepCount++;
-    this.hour = (this.hour + DT / 60) % 24;
+    this.hour += DT / 60;
+    if (this.hour >= 24) {
+      this.hour -= 24;
+      this.day++;
+    }
     this.player.update(this.input, DT);
     for (const k of EDGE_KEYS) this.input[k] = false;
     this.recenter();
@@ -831,6 +854,7 @@ export class Simulation {
       out[at + 7] = ped.gesture;
       out[at + 8] = ped.role;
       out[at + 9] = ped.lost;
+      out[at + 10] = ped.family;
     });
     this.animals.slots.forEach((a, i) => {
       const at = ANIMALS_AT + i * ANIMAL_STRIDE;
@@ -870,6 +894,7 @@ export class Simulation {
       taken: [...this.vehicles.taken],
       craters: this.craters.map((c) => ({ ...c })),
       hour: this.hour,
+      day: this.day,
       fame: this.fame,
       memories: this.pedestrians.savedMemories(),
       rubble: this.debris.slots.flatMap((d) => {
@@ -884,6 +909,7 @@ export class Simulation {
   /** Aplica o salvamento antes de o mundo ser carregado. */
   private load(save: SaveData) {
     this.hour = save.hour % 24;
+    this.day = save.day ?? 0;
     this.fame = save.fame;
     this.pedestrians.loadMemories(save.memories);
     for (const [key, ids] of save.broken) this.destruction.destroyed.set(key, new Set(ids));

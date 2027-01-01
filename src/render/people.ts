@@ -73,7 +73,11 @@ function kits() {
   ball(forearm, 0, -0.575, 0.032, 0.018, WHITE, K.skin, 1, 1.6, 1);
   const phone = new Kit().box(0, -0.6, 0.06, 0.085, 0.155, 0.02, 0x1d232e, K.darkGlass + F).box(0, -0.6, 0.072, 0.068, 0.13, 0.004, 0x8fd2ff, K.glow + F);
 
-  return { torso, torsoF, hips, skirt, head, short, long, bun, afro, tail, glasses, hat, helmet, tank, backpack, cane, thigh, shin, shoe, sleeve, forearm, phone };
+  const belly = new Kit().add(new THREE.SphereGeometry(0.15, 14, 10).scale(1, 1.15, 0.95).translate(0, 1.11, 0.08), WHITE, K.cloth);
+  const baby = new Kit().add(new THREE.SphereGeometry(0.1, 12, 9).scale(1.5, 0.9, 0.9).translate(-0.03, 1.19, 0.25), 0xbfe3f5, K.cloth + F);
+  baby.add(new THREE.SphereGeometry(0.075, 12, 9).translate(0.13, 1.25, 0.26), 0xf0c8a8, K.skin + F);
+
+  return { belly, baby, torso, torsoF, hips, skirt, head, short, long, bun, afro, tail, glasses, hat, helmet, tank, backpack, cane, thigh, shin, shoe, sleeve, forearm, phone };
 }
 
 type Part = keyof ReturnType<typeof kits>;
@@ -98,7 +102,7 @@ export class People {
   private s = new THREE.Vector3();
   private looks = new Map<number, Look>();
   /** Braços e pernas soltos, voando. */
-  private limbs: { pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: number; life: number; arm: boolean; color: number; skin: number }[] = [];
+  private limbs: { pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: number; life: number; part: 'arm' | 'leg' | 'head'; color: number; skin: number }[] = [];
   private lost = new Map<number, number>();
 
   constructor(scene: THREE.Scene, private seed: number) {
@@ -115,6 +119,17 @@ export class People {
       if (this.looks.size > 600) this.looks.delete(this.looks.keys().next().value!);
     }
     return look;
+  }
+
+  /** Pose anterior de cada vaga, para passar de um gesto ao outro sem saltos. */
+  private poses = Array.from({ length: MAX_PEDS }, () => ({ uid: 0, v: new Float32Array(14) }));
+
+  private ease(slot: number, uid: number, target: number[], dt: number) {
+    const pose = this.poses[slot]!;
+    const k = pose.uid === uid ? 1 - Math.exp(-dt * 16) : 1;
+    pose.uid = uid;
+    for (let n = 0; n < target.length; n++) target[n] = pose.v[n] = pose.v[n]! + (target[n]! - pose.v[n]!) * k;
+    return target;
   }
 
   /** Altura da cabeça, para balões e etiquetas. */
@@ -138,7 +153,10 @@ export class People {
       } else l.rot.x += l.spin * dt;
       this.base.compose(l.pos, this.q.setFromEuler(l.rot), this.s.set(1, 1, 1));
       rig.from(this.base);
-      if (l.arm) {
+      if (l.part === 'head') {
+        rig.move(0, -1.74, 0);
+        k.head.add(rig.m, l.skin);
+      } else if (l.part === 'arm') {
         k.sleeve.add(rig.m, l.color);
         k.forearm.add(rig.m, l.skin);
       } else {
@@ -296,6 +314,26 @@ export class People {
         }
       }
 
+      const family = s[at + 10]!;
+      // Bebê no colo: os dois braços o seguram, mesmo fugindo.
+      if (family === 2 && state !== PedState.Down) {
+        arm[0] = arm[1] = -0.5;
+        elbow[0] = elbow[1] = -1.6;
+        spread[0] = spread[1] = -0.08;
+        flare[0] = flare[1] = 0;
+        phone = false;
+      }
+
+      const p = this.ease(i, uid, [y, lean, nod, turn, ...arm, ...elbow, ...flare, ...spread, ...thigh, ...shin].slice(0, 14), dt);
+      [y, lean, nod, turn] = p as [number, number, number, number];
+      for (const side of [0, 1]) {
+        arm[side] = p[4 + side]!;
+        elbow[side] = p[6 + side]!;
+        flare[side] = p[8 + side]!;
+        spread[side] = p[10 + side]!;
+        thigh[side] = p[12 + side]!;
+      }
+
       const down = state === PedState.Down || state === PedState.Dead;
       const lost = s[at + 9]!;
       this.q.setFromEuler(this.e.set(down ? -Math.PI / 2 : lean, yaw, 0));
@@ -311,23 +349,30 @@ export class People {
       if (look.backpack && !uniform) k.backpack.add(this.base, CAPS[uid % CAPS.length]!);
       if (role === Role.Astronaut) k.tank.add(this.base);
 
+      if (family === 1) k.belly.add(this.base, shirt);
+      if (family === 2) k.baby.add(this.base);
+
       rig.from(this.base).move(0, 1.57, 0).ry(turn).rx(nod).scale(look.head).move(0, -1.57, 0);
-      k.head.add(rig.m, look.skin);
-      if (role === Role.Astronaut) k.helmet.add(rig.m);
-      else {
-        if (look.style < 5) k[HAIRS[look.style]!].add(rig.m, look.hair);
-        if (look.glasses) k.glasses.add(rig.m);
-        if (uniform) k.hat.add(rig.m, uniform[2]);
-        else if (look.cap) k.hat.add(rig.m, CAPS[(uid * 3) % CAPS.length]!);
+      if (!(lost & 16)) {
+        k.head.add(rig.m, look.skin);
+        if (role === Role.Astronaut) k.helmet.add(rig.m);
+        else {
+          if (look.style < 5) k[HAIRS[look.style]!].add(rig.m, look.hair);
+          if (look.glasses) k.glasses.add(rig.m);
+          if (uniform) k.hat.add(rig.m, uniform[2]);
+          else if (look.cap) k.hat.add(rig.m, CAPS[(uid * 3) % CAPS.length]!);
+        }
       }
 
-      if (lost && this.lost.get(uid) !== lost) {
+      const fresh = lost & ~(this.lost.get(uid) ?? 0);
+      if (fresh) {
         this.lost.set(uid, lost);
-        for (let bit = 0; bit < 4; bit++) {
-          if (!(lost & (1 << bit))) continue;
+        for (let bit = 0; bit < 5; bit++) {
+          if (!(fresh & (1 << bit))) continue;
+          const part = bit === 4 ? 'head' : bit < 2 ? 'arm' : 'leg';
           this.limbs.push({
-            pos: new THREE.Vector3(x, s[at + 2]! + (bit < 2 ? 1.3 : 0.7), z), rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, 0), spin: 4 + Math.random() * 6,
-            vel: new THREE.Vector3((Math.random() - 0.5) * 7, 3 + Math.random() * 4, (Math.random() - 0.5) * 7), life: 20, arm: bit < 2, color: bit < 2 ? shirt : pants, skin,
+            pos: new THREE.Vector3(x, s[at + 2]! + (part === 'head' ? 1.7 : part === 'arm' ? 1.3 : 0.7) * look.scale, z), rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, 0), spin: 4 + Math.random() * 6,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 7, 3 + Math.random() * 4, (Math.random() - 0.5) * 7), life: 20, part, color: part === 'arm' ? shirt : pants, skin,
           });
         }
       }
